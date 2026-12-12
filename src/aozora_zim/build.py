@@ -161,7 +161,7 @@ def _convert(job: Job) -> tuple[int, str | None, Converted | None, str | None]:
     for kind, path, url in files:
         try:
             raw = Path(path).read_bytes()
-            conv = convert_text_zip(raw) if kind == "textzip" else convert_work_html(raw, url, _resolve)
+            conv = convert_text_zip(raw, url, _resolve) if kind == "textzip" else convert_work_html(raw, url, _resolve)
         except Exception as exc:  # report, then try the next file
             errors.append(f"{kind}: {type(exc).__name__}: {exc}")
             continue

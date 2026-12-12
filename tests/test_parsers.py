@@ -289,18 +289,19 @@ def test_text_zip_conversion():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("x.txt", text)
-    conv = convert_text_zip(buf.getvalue())
-    assert conv.title == "銀河の話"
-    assert conv.head_html == '<div class="metadata"><h1 class="title">銀河の話</h1><p class="author">宮沢賢治</p></div>'
+    conv = convert_text_zip(buf.getvalue())  # made into the official page first, then converted as one
+    assert conv.title == "宮沢賢治 銀河の話"  # the <title> of an official page
+    assert conv.head_html == '<div class="metadata">\n<h1 class="title">銀河の話</h1>\n<p class="author">宮沢賢治</p>\n</div>'
     assert 'id="az-colophon"' in conv.colophon_html
     assert "<ruby><rb>獰悪</rb><rp>（</rp><rt>どうあく</rt>" in conv.body_html
-    assert "挘" in conv.body_html and conv.stats["gaiji_notes_mapped"] == 1
+    assert '林<span class="gaiji" title="※(「てへん＋劣」、第3水準1-84-77)">挘</span>の中' in conv.body_html
     assert '岩<span class="gaiji" title="「車＋兀」、176-8">軏</span>の上' in conv.body_html
-    assert conv.stats["gaiji_dict_mapped"] == 1 and "岩軏の上。" in conv.plain
-    assert '<hr class="pagebreak" />' in conv.body_html
-    assert "記号について" not in conv.body_html
+    assert conv.stats["gaiji_mapped"] == 1 and conv.stats["gaiji_dict_mapped"] == 1
+    assert '<span class="notes">［＃改ページ］</span>' in conv.body_html  # kept, as on the official pages
+    assert "記号について" not in conv.body_html and "\r" not in conv.body_html
     assert conv.colophon_dates == ["2005-01-01"]
-    assert "一番獰悪な種族で、林挘の中。" in conv.plain
+    assert conv.stats["text_warnings"] == 0
+    assert "一番獰悪な種族で、林挘の中。" in conv.plain and "岩軏の上。" in conv.plain
 
 
 def test_text_zip_layout_notes():

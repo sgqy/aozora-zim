@@ -9,6 +9,13 @@
 
 [aozora-proof](https://github.com/sgqy/aozora-proof) extracted the entries from the PDF, and `scripts/make_gaiji_table.py` arranged them. The commit used, and the SHA-256 of the PDF and of the index, are in the `source` and `extracted_by` fields of the table. The table is not an official release of Aozora Bunko.
 
+## t2hs.rb and aozora2html
+
+`src/aozora_zim/t2hs.py` is a port to Python of t2hs.rb, the converter of the txt2xhtml tool of 青空文庫, as kept in [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) (`orig/t2hs.rb`). Its tables of accented letters and of decorations come from aozora2html, and most cases in `tests/test_t2hs.py` come from the tests of aozora2html.
+
+- Both are under CC0 1.0: "To the extent possible under law, 青空文庫 has waived all copyright and related or neighboring rights to txt2xhtml", and the same for aozora2html. See the README and LICENSE of aozora2html.
+- The port is not an official release of 青空文庫 or of aozorahack.
+
 ## Noto Serif JP and Noto Sans JP
 
 A build downloads these fonts from the [google/fonts](https://github.com/google/fonts) repository, at a fixed commit and checked against their SHA-256 (`src/aozora_zim/fonts.py`). Each ZIM holds one weight (400) of each, cut down to the characters of its pages, as `_/fonts/serif.woff2` and `_/fonts/sans.woff2`. The cut-down fonts keep the name table of the originals, with its copyright and licence notices.

@@ -114,6 +114,7 @@ Every command takes `--work`, the directory of the mirror and the state database
 | `src/aozora_zim/sync.py` | Incremental sync and its cross-checks |
 | `src/aozora_zim/catalog.py` | Parsers: CSV index, new works, top pages, author pages, book cards |
 | `src/aozora_zim/convert.py`, `aozoratext.py`, `gaiji.py` | Conversion of the text: encodings, gaiji, illustrations, links |
+| `src/aozora_zim/t2hs.py` | Text files to the XHTML that Aozora Bunko's converter writes (a port of t2hs.rb) |
 | `src/aozora_zim/data/gaiji_descriptions.json` | Gaiji descriptions to characters, made from the 外字注記辞書 |
 | `src/aozora_zim/pages.py`, `build.py`, `assets/` | Pages, style sheet and script; writing the ZIM |
 | `src/aozora_zim/fonts.py` | Downloads the fonts and cuts them down to the characters used |
@@ -141,6 +142,7 @@ The design notes are in Chinese, the maintainer's language.
 The code is under the [MIT License](LICENSE). Each ZIM holds a style sheet and a script from it, so its about page carries the licence text.
 
 - The gaiji table is made from the 外字注記辞書 of Aozora Bunko, which is free to use, change and share. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- `src/aozora_zim/t2hs.py` is a port of t2hs.rb as kept in [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html), under CC0 1.0, and most cases in `tests/test_t2hs.py` come from its tests. See THIRD_PARTY_NOTICES.md.
 - The fonts in the ZIM, Noto Serif JP and Noto Sans JP, are under the SIL Open Font License 1.1. The ZIM carries the licence; see also THIRD_PARTY_NOTICES.md.
 - The Creative Commons licence texts in `src/aozora_zim/data/legalcode/` come from creativecommons.org, which dedicates its legal code to the public domain under CC0. Only the markup was changed. See THIRD_PARTY_NOTICES.md.
 - The works in the ZIM are out of copyright, or under CC BY, CC BY-SA or CC0 as their colophon states. The catalog data (book cards, lists of works) comes from Aozora Bunko under CC BY 4.0.

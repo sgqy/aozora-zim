@@ -383,7 +383,7 @@ def _left_out(body: etree._Element, kept: list[etree._Element | None]) -> int:
 def convert_work_html(raw: bytes, page_url: str, resolve: LinkResolver) -> Converted:
     text, enc, bad = decode(raw)
     stats: Counter = Counter(decode_errors=bad)
-    text = _XML_DECL.sub("", text, count=1)
+    text = _XML_DECL.sub("", text.replace("\r\n", "\n"), count=1)  # the files have CR+LF line ends
     doc = lhtml.document_fromstring(text)
     title = (doc.findtext(".//title") or "").strip()
 

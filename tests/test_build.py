@@ -29,7 +29,7 @@ TEXT = """てすとの話
 -------------------------------------------------------
 
 ［＃２字下げ］一
-空の｜青《あお》さ［＃「空の」に傍点］を書いた試験用の文章です。
+空の｜青《あお》さ［＃「青さ」に傍点］を書いた試験用の文章です。
 
 底本：「試験用全集」試験書房
 2026年1月1日作成
@@ -94,7 +94,7 @@ def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
     assert "雨ニモマケズ" in poem
     story = bytes(zim.get_entry_by_path("book/99999").get_item().content).decode("utf-8")
     assert "<ruby><rb>青</rb><rp>（</rp><rt>あお</rt><rp>）</rp></ruby>" in story
-    assert '<em class="sesame_dot">空の</em>' in story
+    assert '<em class="sesame_dot"><ruby><rb>青</rb><rp>（</rp><rt>あお</rt><rp>）</rp></ruby>さ</em>' in story
     assert "［＃" not in story
     titles = SuggestionSearcher(zim).suggest("てすと")
     assert "book/99999" in list(titles.get_results(0, 10))
