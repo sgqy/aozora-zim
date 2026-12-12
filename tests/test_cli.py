@@ -66,7 +66,7 @@ def test_a_build_restarts_the_server_on_its_directory(tmp_path, docker, capsys):
     cli._refresh_server(tmp_path / "sub" / "..", "docker")
     assert docker["started"] == [(tmp_path.resolve(), 8081, IMAGE)]  # same port and image as before
     err = capsys.readouterr().err
-    assert "已重启" in err and "new.zim" in err and "http://127.0.0.1:8081/" in err
+    assert "restarted" in err and "new.zim" in err and "http://127.0.0.1:8081/" in err
 
 
 def test_a_build_leaves_other_servers_alone(tmp_path, docker, capsys):

@@ -153,7 +153,7 @@ def test_publish_skips_unchanged_inputs_and_drafts_by_default(fake, gh, tmp_path
         "aozorabunko_ja_sample_nopic_2026-12.zim",
         "aozorabunko_ja_sample_nopic_2026-12.zim.sha256",
     ]
-    assert "451 部（其中按 CC BY 2.1 JP 收录 19 部）" in rel["body"]
+    assert "| Works | 451 (19 under CC BY 2.1 JP) |" in rel["body"]
 
     again = pub.publish(gh, _report(tmp_path, "aaa"))
     assert again == {"published": False, "reason": "inputs unchanged", "previous": "zim-2026-12-12"}

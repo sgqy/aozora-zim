@@ -47,7 +47,7 @@ def publish(gh: GitHub, report_path: Path, public: bool = False, force: bool = F
     report = json.loads(report_path.read_text(encoding="utf-8"))
     zim = zim_for(report_path)
     if not zim.is_file():
-        raise FileNotFoundError(f"找不到 {zim}")
+        raise FileNotFoundError(f"{zim} not found")
     name = report["options"]["name"]
     with tempfile.TemporaryDirectory(prefix="aozora-publish-") as tmpdir:
         tmp = Path(tmpdir)
@@ -65,7 +65,7 @@ def publish(gh: GitHub, report_path: Path, public: bool = False, force: bool = F
         sha = _sha256(zim)
         sha_file = tmp / f"{zim.name}.sha256"
         sha_file.write_text(f"{sha}  {zim.name}\n", encoding="utf-8")
-        title = f"青空文庫 ZIM {report['date']}" + ("（样本）" if sample else "")
+        title = f"青空文庫 ZIM {report['date']}" + (" (sample)" if sample else "")
         release = gh.create_release(tag, title, notes(report, zim, sha), draft=not public, prerelease=sample)
         for path, content_type in ((zim, "application/octet-stream"), (sha_file, "text/plain"),
                                    (report_path, "application/json")):
@@ -77,20 +77,21 @@ def publish(gh: GitHub, report_path: Path, public: bool = False, force: bool = F
 def notes(report: dict[str, Any], zim: Path, sha: str) -> str:
     counts = report.get("counts", {})
     licenses = report.get("licenses", {})
-    free = "，".join(f"按 {label} 收录 {n} 部" for label, n in sorted(licenses.items()))
+    free = ", ".join(f"{n:,} under {label}" for label, n in sorted(licenses.items()))
     rows = [
-        ("作品", f"{counts.get('included', 0):,} 部" + (f"（其中{free}）" if free else "")),
-        ("只有书目页的作品（正文在外部网站）", f"{counts.get('external', 0):,} 部"),
-        ("作家", f"{counts.get('persons', 0):,} 人"),
-        ("文件", f"`{zim.name}`，{zim.stat().st_size / 1e6:.1f} MB"),
+        ("Works", f"{counts.get('included', 0):,}" + (f" ({free})" if free else "")),
+        ("Works listed only (their text is on other websites)", f"{counts.get('external', 0):,}"),
+        ("Authors", f"{counts.get('persons', 0):,}"),
+        ("File", f"`{zim.name}`, {zim.stat().st_size / 1e6:.1f} MB"),
         ("SHA-256", f"`{sha}`"),
-        ("输入哈希", f"`{report.get('inputs', {}).get('files_sha256', '')[:16]}`"),
+        ("Inputs hash", f"`{report.get('inputs', {}).get('files_sha256', '')[:16]}`"),
     ]
-    table = "\n".join(["| 项目 | 内容 |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)])
+    table = "\n".join(["| | |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)])
     return (
-        f"由 aozora-zim {report.get('version', '')} 在 GitHub Actions 上构建，zimcheck 已通过。\n\n{table}\n\n"
-        "收录的作品是著作权已消灭的作品，以及文件末尾写明 CC BY 等自由许可的作品。"
-        "书目数据来自青空文库，许可为 CC BY 4.0。这不是青空文库的官方发行物。\n"
+        f"Built by aozora-zim {report.get('version', '')} on GitHub Actions; zimcheck passed.\n\n{table}\n\n"
+        "The works are out of copyright, or under a free license (such as CC BY) stated in their colophon. "
+        "Catalog data: Aozora Bunko, CC BY 4.0. This is not an official release of Aozora Bunko.\n\n"
+        "青空文庫の作品をオフラインで読むための非公式の ZIM ファイルです。青空文庫の公式配布物ではありません。\n"
     )
 
 

@@ -13,10 +13,16 @@
 /* The pages are always set as Japanese, whatever language the reader app or
    the system uses (lang="ja" is on <html> and <body>). Each stack lists the
    common Japanese fonts of macOS and iOS, Windows, and Linux, and ends with
-   the generic family, which the browser resolves for lang="ja"; Android has
-   no named Japanese fonts and always takes this last step (Noto CJK JP).
-   Never system-ui or similar: they follow the system language and can pick
-   a Chinese font, which draws kanji and punctuation in Chinese forms. */
+   the generic family, which the browser resolves for lang="ja". Never
+   system-ui or similar: they follow the system language and can pick a
+   Chinese font, which draws kanji and punctuation in Chinese forms.
+
+   The reading text has one more step before the generic family: the fonts
+   the build embeds (fonts.py), "AZ Serif" and "AZ Sans", whose @font-face
+   rules the build puts in front of this file. Android has no named Japanese
+   fonts and always gets them; so does a system without Japanese fonts. The
+   rest of the page (header, menu, notes, lists) keeps the system's fonts,
+   so that a page without reading text loads no font file. */
 
 /* Yu Gothic on Windows: its Regular face is too thin on screen, so the stack
    asks for Medium. Asked for by name, Medium has no bold, and the browser
@@ -26,7 +32,7 @@
 @font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Medium"), local("YuGothic-Medium"); font-weight: normal; }
 @font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Bold"), local("YuGothic-Bold"); font-weight: bold; }
 
-/* Palettes. The light one is the default. Without a choice in the toolbar
+/* Palettes. The light one is the default. Without a choice in the menu
    the page follows the reader app or the system (prefers-color-scheme), so
    the dark palette is written twice; tests/test_pages.py checks that the
    two copies agree.
@@ -47,9 +53,11 @@
   --pv-tint: rgba(213, 94, 0, .11); --pv-line: #c35600; --pv-text: #9a4400;
   --tint: transparent;
   --serif: "Hiragino Mincho ProN", "YuMincho", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP",
-    "Source Han Serif JP", "IPAexMincho", "MS PMincho", serif;
+    "Source Han Serif JP", "IPAexMincho", "MS PMincho", "AZ Serif", serif;
   --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "YuGothic", "AZ Yu Gothic", "Yu Gothic Medium", "Yu Gothic", "Meiryo",
     "Noto Sans JP", "Noto Sans CJK JP", "Source Han Sans JP", "IPAexGothic", "MS PGothic", sans-serif;
+  --text-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "YuGothic", "AZ Yu Gothic", "Yu Gothic Medium", "Yu Gothic", "Meiryo",
+    "Noto Sans JP", "Noto Sans CJK JP", "Source Han Sans JP", "IPAexGothic", "MS PGothic", "AZ Sans", sans-serif;
 }
 html.az-light { color-scheme: light; }
 html.az-sepia {
@@ -130,9 +138,10 @@ table.facts, table.card { border-collapse: collapse; margin: .5rem 0 1rem; }
 table.facts th, table.card th { text-align: start; vertical-align: top; color: var(--muted); font-weight: normal; padding: .2rem 1rem .2rem 0; white-space: nowrap; }
 table.facts td, table.card td { padding: .2rem 0; }
 .bio p { margin: .4em 0; }
-main.about table.facts th { white-space: normal; } /* long labels: they wrap on a phone */
-dl.platforms dt { font-weight: bold; margin-top: .6em; }
-dl.platforms dd { margin: .1em 0 0; margin-inline-start: 1.2em; }
+main.legal .legalcode { margin-top: 2rem; }
+main.legal .legalcode li { margin: .35em 0; }
+main.legal .fineprint { font-size: .92em; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem;
+  padding: .4rem .8rem; margin: .8rem 0; }
 details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0;
   background: linear-gradient(var(--tint), var(--tint)) var(--panel); }
 details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
@@ -223,23 +232,42 @@ html.az-noruby rt, html.az-noruby rp { display: none; }
    Everything below exists only after reader.js has run.
    ---------------------------------------------------------------------- */
 
-/* The toolbar in the header: on a reading page the reading settings and
-   the palette, elsewhere the palette only. It wraps on a narrow screen. */
-.az-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; }
-.az-tools button, .az-tools select { font: inherit; font-size: .85rem; line-height: 1.4; margin: .1rem 0 .1rem .3rem; padding: .15rem .55rem;
-  border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
-.az-tools select { padding: .15rem .3rem; }
-.az-tools label { display: inline-flex; align-items: center; margin-left: .6rem; font-size: .85rem; color: var(--muted); }
-.az-tools [hidden] { display: none; }
-.az-tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
-.az-tools button:disabled { opacity: .4; cursor: default; }
+/* The settings menu (表示設定): a button at the end of the header opens a
+   panel over the page. On a reading page it holds the reading settings and
+   the palette, elsewhere the palette only. A choice is a row of radio
+   buttons drawn as one bar; the selected one takes the accent colour. */
+.az-menu { position: relative; margin-left: auto; }
+.az-menu[hidden], .az-panel[hidden], .az-row[hidden] { display: none; }
+.az-menu button, .az-seg label span, .az-value { font: inherit; font-size: .85rem; line-height: 1.4; padding: .15rem .55rem;
+  border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.az-menu button { cursor: pointer; }
+.az-menu-button { border-radius: .3rem; }
+.az-menu-button::after { content: "\25BE"; content: "\25BE" / ""; margin-left: .35em; color: var(--muted); }
+.az-menu-button[aria-expanded="true"] { border-color: var(--accent); }
+.az-panel { position: absolute; z-index: 30; top: calc(100% + .35rem); right: 0; width: max-content; max-width: calc(100vw - 1rem);
+  box-sizing: border-box; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: .4rem;
+  background: var(--bg); color: var(--fg); box-shadow: 0 .2em .8em rgba(0, 0, 0, .25); }
+.az-row { display: flex; flex-wrap: wrap; align-items: center; margin: .3rem 0; }
+.az-label { flex: none; width: 6.5em; font-size: .85rem; color: var(--muted); }
+.az-seg { display: inline-flex; flex-wrap: wrap; }
+.az-seg label { position: relative; display: inline-flex; cursor: pointer; }
+.az-seg input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.az-seg > * + * { margin-left: -1px; }
+.az-seg label span, .az-seg > button, .az-value { display: inline-block; border-radius: 0; }
+.az-seg > :first-child, .az-seg > :first-child span { border-radius: .3rem 0 0 .3rem; }
+.az-seg > :last-child, .az-seg > :last-child span { border-radius: 0 .3rem .3rem 0; }
+.az-seg input:checked + span { position: relative; background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.az-seg input:focus + span { position: relative; outline: 2px solid var(--accent); outline-offset: 1px; }
+.az-seg input:focus:not(:focus-visible) + span { outline: none; }
+.az-value { min-width: 3.2em; text-align: center; color: var(--muted); }
+.az-menu [aria-disabled="true"] { opacity: .4; cursor: default; }
 @media (pointer: coarse) {
-  .az-tools button, .az-tools select { min-height: 2.25rem; padding: .3rem .75rem; }
+  .az-menu button, .az-seg label span, .az-value { min-height: 2.25rem; padding: .3rem .75rem; box-sizing: border-box; }
 }
-/* Windows contrast themes paint every button alike: the pressed ones take
+/* Windows contrast themes paint every button alike: the selected ones take
    the colours of a selection. */
 @media (forced-colors: active) {
-  .az-tools button[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  .az-seg input:checked + span { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
 }
 
 /* gaiji: the note that names the original character opens on click, tap or hover */
@@ -249,12 +277,12 @@ html.az-noruby rt, html.az-noruby rp { display: none; }
   font-family: var(--sans); font-size: .85rem; line-height: 1.5; box-shadow: 0 .15em .6em rgba(0, 0, 0, .25); }
 
 /* gothic typeface for the work text */
-html.az-gothic body.reading article.book { font-family: var(--sans); }
+html.az-gothic body.reading article.book { font-family: var(--text-sans); }
 
 /* Print: black on white whatever the palette, and no controls. reader.js
    opens the table of contents and the card while printing. */
 @media print {
-  .az-tools, .az-note, a.skip, header.site nav.global { display: none; }
+  .az-menu, .az-note, a.skip, header.site nav.global { display: none; }
   :root {
     color-scheme: light !important;
     --fg: #000 !important; --bg: #fff !important; --muted: #333 !important; --accent: #000 !important;

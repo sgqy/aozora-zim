@@ -20,7 +20,7 @@ zip、`.ebk`、PDF 和插图图片都不进 ZIM。第 2 种情况用 HTTP Range 
 
 - 写明 CC BY、CC BY-SA 或 CC0 的，默认收录。这几种许可都允许任何人复制、再分发和商用。CC BY 和 CC BY-SA 要求署名，CC BY-SA 还要求改作按同样的许可发布。ZIM 会被别人镜像，所以只收这几种。
 - 写明 NC（非营利）、ND（禁止改作）的，以及没写许可的，不收。
-- 收录的作品，标题下面、图书卡片的“著作権”一栏和页末的“この版について”都写出许可名称。CC BY 和 CC BY-SA 的作品还按许可着色，见 [reading.md](reading.md) 的“按许可着色”一节。文件末尾原有的许可说明原样保留。
+- 收录的作品，图书卡片的“著作権”一栏写出许可名称。CC BY 和 CC BY-SA 的作品，标题下面还有一段许可说明，页面也按许可着色，见 [reading.md](reading.md) 的“按许可着色”一节。文件末尾原有的许可说明原样保留。
 
 识别规则在 `catalog.cc_license()`：
 
@@ -149,7 +149,9 @@ libzim 默认从 HTML 里抽文字建索引，振假名会夹在正文里，例�
 | `new` | 按公开日排列的新作 |
 | `person/{人物ID}` | 作家页：生卒年、人物介绍、作品列表 |
 | `book/{作品ID}` | 阅读页：许可说明、目录、正文、底本信息、可折叠的图书卡片 |
-| `about` | 收录范围、转换方式、许可、索引核对结果 |
-| `_/style.css`、`_/reader.js`、`_/icon.png` | 样式、阅读工具、图标 |
+| `about` | 收录范围、读法、利用条件、出典和权利表示，附 MIT 和 OFL 的全文，末尾有英文概要 |
+| `license/{名称}` | 这次构建用到的 CC 许可的全文，例如 `license/by-2.1-jp` |
+| `_/style.css`、`_/reader.js`、`_/icon.png` | 样式、阅读页的脚本、图标 |
+| `_/fonts/serif.woff2`、`_/fonts/sans.woff2`、`_/fonts/OFL.txt` | 内嵌字体和它的许可全文，见 [reading.md](reading.md) 的“内嵌字体”一节 |
 
 `book/{作品ID}` 不含文件 ID。作品修订后文件名会变，路径不变，书签不会失效。

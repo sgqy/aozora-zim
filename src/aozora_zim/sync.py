@@ -144,9 +144,6 @@ def retry_date(failures: int, day: dt.date | None = None) -> str:
     return (day + dt.timedelta(days=min(2 ** min(failures - 1, 16), BACKOFF_MAX_DAYS))).isoformat()
 
 
-GUARD_LABELS = {"withdrawn": "撤下", "changed": "变化", "new": "新增"}
-
-
 def index_anomaly(counts: dict[str, int], known: int) -> dict[str, tuple[int, int]]:
     """The kinds of change in the index above INDEX_GUARD: {kind: (count, limit)}."""
     out = {}
@@ -516,47 +513,47 @@ class Syncer:
 
     def cross_check(self, old: IndexView, new: IndexView | None, info: dict[str, Any]) -> None:
         def check(label: str, value: Any, ok: bool, code: str, detail: Any = None) -> None:
-            self.checks.append((label, value if ok else f"{value}  ← 不一致"))
+            self.checks.append((label, value if ok else f"{value}  <- mismatch"))
             if not ok:
                 self.event("warn", code, detail=detail if detail is not None else value)
 
         oc = old.catalog
         if oc is None:
-            raise RuntimeError("读不到旧馆的 CSV 索引")
-        self.checks.append(("旧館 CSV の Last-Modified", old.csv_info.get("last_modified")))
-        self.checks.append(("旧館 CSV の内容", "前回から変更あり" if old.csv_info.get("changed") else "前回と同じ"))
+            raise RuntimeError("no CSV index of the old site")
+        self.checks.append(("Old site CSV: Last-Modified", old.csv_info.get("last_modified")))
+        self.checks.append(("Old site CSV: content", "changed since the last run" if old.csv_info.get("changed") else "same as the last run"))
         if old.top and old.top.total is not None:
-            check("旧館トップの収録作品数 / 旧館 CSV の作品数", f"{old.top.total} / {len(oc.works)}",
+            check("Old site: works on the top page / in the CSV", f"{old.top.total} / {len(oc.works)}",
                   old.top.total == len(oc.works), "count_mismatch_old")
             pd_count = sum(1 for w in oc.works.values() if not w.copyrighted)
-            check("うち著作権なし（トップ / CSV）", f"{old.top.public_domain} / {pd_count}",
+            check("  of which out of copyright (top page / CSV)", f"{old.top.public_domain} / {pd_count}",
                   old.top.public_domain == pd_count, "pd_count_mismatch_old")
         csv_latest = oc.snapshot_date()
         if old.whatsnew:
             head = old.whatsnew[0]
-            check("新着情報の最新 / CSV の最新公開日", f"{head.date} / {csv_latest}",
+            check("Newest entry of 新着情報 / newest release date in the CSV", f"{head.date} / {csv_latest}",
                   head.date <= csv_latest, "whatsnew_ahead_of_csv")
             missing = [e for e in old.whatsnew if e.work_id not in oc.works]
-            check("新着情報にあって CSV にない作品", len(missing), not missing, "whatsnew_not_in_csv",
+            check("Works in 新着情報 but not in the CSV", len(missing), not missing, "whatsnew_not_in_csv",
                   [(e.date, e.work_id, e.title) for e in missing])
             wrong_date = [e for e in old.whatsnew if e.work_id in oc.works and oc.works[e.work_id].published != e.date]
-            check("新着情報と CSV の公開日の食い違い", len(wrong_date), not wrong_date, "whatsnew_date_mismatch",
+            check("Works whose release date differs between 新着情報 and the CSV", len(wrong_date), not wrong_date, "whatsnew_date_mismatch",
                   [(e.work_id, e.date, oc.works[e.work_id].published) for e in wrong_date])
         if new is not None and new.catalog is not None:
             nc = new.catalog
             if new.top and new.top.total is not None:
-                check("新館トップの収録作品数 / 新館 CSV の作品数", f"{new.top.total} / {len(nc.works)}",
+                check("Renewal site: works on the top page / in the CSV", f"{new.top.total} / {len(nc.works)}",
                       new.top.total == len(nc.works), "count_mismatch_renewal")
-            check("旧館 CSV / 新館 CSV の作品数", f"{len(oc.works)} / {len(nc.works)}",
+            check("Works in the CSV of the old site / of the renewal site", f"{len(oc.works)} / {len(nc.works)}",
                   len(oc.works) == len(nc.works), "count_mismatch_sites")
-            check("旧館だけにある作品", len(info["only_primary"]), not info["only_primary"], "only_in_old",
+            check("Works only on the old site", len(info["only_primary"]), not info["only_primary"], "only_in_old",
                   info["only_primary"][:200])
-            check("新館だけにある作品（新館から取得）", len(info["only_secondary"]), not info["only_secondary"],
+            check("Works only on the renewal site (fetched from there)", len(info["only_secondary"]), not info["only_secondary"],
                   "only_in_renewal", info["only_secondary"][:200])
-            check("両館でファイル名が異なる作品", len(info["file_mismatch"]), not info["file_mismatch"],
+            check("Works whose file name differs between the sites", len(info["file_mismatch"]), not info["file_mismatch"],
                   "file_mismatch_sites", info["file_mismatch"][:200])
-            self.checks.append(("両館で修正回数だけが異なる作品", len(info["revision_mismatch"])))
-            self.checks.append(("新館 CSV の最新公開日", nc.snapshot_date()))
+            self.checks.append(("Works whose revision count alone differs between the sites", len(info["revision_mismatch"])))
+            self.checks.append(("Renewal site CSV: newest release date", nc.snapshot_date()))
 
     # -- plan ---------------------------------------------------------------------
     def selected_works(self, catalog: Catalog) -> list[int]:
@@ -663,7 +660,7 @@ class Syncer:
                         self.event("info", "updated", work_id=t.work_id, url=t.url)
                     else:
                         self.event("warn", "silent_update", work_id=t.work_id, url=t.url,
-                                   detail="内容が変わったが CSV の日付・修正回数は同じ")
+                                   detail="the content changed, but not the date or revision count in the CSV")
                 elif had and not changed:
                     level = "warn" if "index_changed" in t.reasons else "info"
                     self.event(level, "same_content", work_id=t.work_id, url=t.url,
@@ -754,22 +751,23 @@ class Syncer:
             compacted = {"files": 0} if self.opts.dry_run else self.compact_textzips()
             if compacted["files"]:
                 summary["compacted"] = compacted
-                print(f"镜像中 {compacted['files']} 个文本 zip 只保留了文本，"
-                      f"腾出 {compacted['bytes_saved'] / 1e6:.1f} MB", file=sys.stderr)
+                print(f"Kept only the text of {compacted['files']} text zips in the mirror, "
+                      f"{compacted['bytes_saved'] / 1e6:.1f} MB freed", file=sys.stderr)
             print(f"User-Agent: {self.client.user_agent}", file=sys.stderr)
             if not self.client.allowed(OLD_BASE + CSV_PATH):  # reads robots.txt first
-                return self.stop(summary, "robots_disallowed", "robots.txt 不允许抓取索引，已中止")
+                return self.stop(summary, "robots_disallowed", "robots.txt does not allow the index: stopped")
 
-            print("正在核对索引（旧馆）……", file=sys.stderr)
+            print("Checking the index of the old site...", file=sys.stderr)
             try:
                 old = self.read_index(OLD_BASE, whatsnew=True)
             except (BadIndex, FetchError, Disallowed) as exc:
-                return self.stop(summary, "index_unavailable", f"读不到旧馆的索引，本次不抓取：{exc}")
+                return self.stop(summary, "index_unavailable", f"cannot read the index of the old site, nothing fetched: {exc}")
             new = None
             if self.opts.renewal and not old.csv_info.get("changed") and (new := self.mirrored_renewal()) is not None:
-                print(f"新馆索引 {RENEWAL_EVERY_DAYS} 天内读过，旧馆索引也没变，这次用镜像里的副本核对。", file=sys.stderr)
+                print(f"The renewal index was read in the last {RENEWAL_EVERY_DAYS} days and the old one did not change: "
+                      "checking against the mirrored copy.", file=sys.stderr)
             elif self.opts.renewal:
-                print("正在核对索引（新馆）……", file=sys.stderr)
+                print("Checking the index of the renewal site...", file=sys.stderr)
                 try:
                     new = self.read_index(RENEWAL_BASE, whatsnew=False)
                 except ServerTrouble as exc:
@@ -796,10 +794,11 @@ class Syncer:
             counts = {"withdrawn": 0 if deferred else len(withdrawn), "changed": len(changed_ids), "new": len(new_ids)}
             over = {} if first_run or self.opts.accept_index else index_anomaly(counts, len(active))
             if over:
-                parts = "，".join(f"{GUARD_LABELS[k]} {n:,} 部（上限 {limit:,}）" for k, (n, limit) in over.items())
+                parts = ", ".join(f"{n:,} {k} (limit {limit:,})" for k, (n, limit) in over.items())
                 return self.stop(
                     summary, "index_suspicious",
-                    f"索引和上次相比变化太大：{parts}。这次不采用新索引，也不抓取。确认无误后加 --accept-index 重新运行。",
+                    f"the index changed too much since the last run: {parts}. It is not taken and nothing is fetched. "
+                    "Once you have checked it, run again with --accept-index.",
                     detail={"counts": counts, "withdrawn": withdrawn[:200], "changed": changed_ids[:200],
                             "new": new_ids[:200]},
                 )
@@ -845,15 +844,15 @@ class Syncer:
             summary["planned"] = {"tasks": len(tasks), "kinds": dict(kinds), "reasons": dict(reasons),
                                   "whole_files": bulk, "waiting": self.waiting}
             eta = len(tasks) * max(self.client.min_interval, 0.1) * 1.15
-            eta_text = f"{eta / 60:.0f} 分钟" if eta < 7200 else f"{eta / 3600:.1f} 小时"
-            print(f"计划抓取 {len(tasks)} 个 {dict(kinds)}（原因 {dict(reasons)}），预计 {eta_text}", file=sys.stderr)
+            eta_text = f"{eta / 60:.0f} min" if eta < 7200 else f"{eta / 3600:.1f} h"
+            print(f"Plan: fetch {len(tasks)} {dict(kinds)} (reasons {dict(reasons)}), about {eta_text}", file=sys.stderr)
             if self.waiting:
-                print(f"另有 {self.waiting} 个失败过的地址未到重试日期，这次不请求。", file=sys.stderr)
+                print(f"{self.waiting} more URLs failed before and wait for their retry date: not requested now.", file=sys.stderr)
             if bulk > BULK_LIMIT and not (self.opts.fresh or st.get_meta("bulk")):
                 return self.stop(
                     summary, "bulk_needs_fresh",
-                    f"计划下载 {bulk:,} 个镜像里没有的文件，超过 {BULK_LIMIT:,} 个。"
-                    "已有快照时先运行 snapshot pull；确实要大批下载（如首次全量抓取），加 --fresh。",
+                    f"the plan downloads {bulk:,} files the mirror lacks, more than {BULK_LIMIT:,}. "
+                    "If there is a snapshot, run snapshot pull first; for a bulk download (the first full sync), add --fresh.",
                 )
             if self.opts.dry_run:
                 summary["dry_run"] = True
@@ -870,7 +869,7 @@ class Syncer:
                 if deadline is not None and time.monotonic() > deadline:
                     left = len(tasks) - i + 1
                     summary["deadline"] = {"minutes": self.opts.max_minutes, "tasks_left": left}
-                    print(f"已到时间上限 {self.opts.max_minutes:g} 分钟，剩下 {left} 个留给下次运行。", file=sys.stderr)
+                    print(f"Time limit of {self.opts.max_minutes:g} min reached: {left} left to the next run.", file=sys.stderr)
                     break
                 if urlsplit(task.url).hostname in down:
                     skipped += 1
@@ -895,7 +894,7 @@ class Syncer:
                 if i % 25 == 0 or i == len(tasks):
                     rate = i / max(time.monotonic() - t0, 1e-6)
                     left = (len(tasks) - i) / rate if rate else 0
-                    print(f"  [{i}/{len(tasks)}] {rate:.2f} 个/秒，{self.client.bytes / 1e6:.1f} MB，约剩 {left / 60:.0f} 分钟",
+                    print(f"  [{i}/{len(tasks)}] {rate:.2f}/s, {self.client.bytes / 1e6:.1f} MB, about {left / 60:.0f} min left",
                           file=sys.stderr)
             summary["done"] = done
             if skipped:
@@ -909,7 +908,7 @@ class Syncer:
             summary["stopped"] = str(exc)
         except KeyboardInterrupt:
             summary["interrupted"] = True
-            print("已中断。下次运行会从断点继续。", file=sys.stderr)
+            print("Interrupted. The next run goes on from here.", file=sys.stderr)
         finally:
             summary["requests"] = self.client.requests
             summary["bytes"] = self.client.bytes

@@ -1,7 +1,7 @@
 [project]
 name = "aozora-zim"
 version = "0.1.0"
-description = "青空文庫を温和にミラーし、テキストのみの Kiwix 用 ZIM を作る（非公式）"
+description = "Gently mirror Aozora Bunko and build a text-only ZIM of it for Kiwix (unofficial)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,6 +16,7 @@ dependencies = [
     "httpx>=0.27",
     "lxml>=5.2",
     "libzim>=3.6",
+    "fonttools[woff]>=4.50",
 ]
 
 [project.urls]

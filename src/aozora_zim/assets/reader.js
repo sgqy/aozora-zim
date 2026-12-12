@@ -1,13 +1,13 @@
 // aozora-zim reader. Everything here is an addition: without scripts every
 // page is complete and reads horizontally. With scripts, a reading page gets
-//   - a toolbar: vertical writing, gothic typeface, ruby on or off, text size;
+//   - a settings menu: vertical writing, typeface, ruby on or off, text size;
 //   - vertical writing that fills the window and scrolls sideways, smoothly,
 //     with the wheel, arrow keys, PageUp/PageDown, Space, Home and End;
 //   - notes on gaiji characters that open on click, tap or hover.
-// Every page gets a choice of palette (配色), which gives way while the
-// reader app recolours the page itself, and prints with its closed
-// <details> open. Preferences are kept in localStorage when the reader app
-// allows it.
+// Every page gets the menu with a choice of palette (配色), which gives way
+// while the reader app recolours the page itself, and prints with its
+// closed <details> open. Preferences are kept in localStorage when the
+// reader app allows it.
 //
 // The file is loaded in <head> without defer, so the classes on <html> are
 // set before anything is drawn and a vertical page never flashes horizontal.
@@ -24,7 +24,7 @@
   var root = document.documentElement;
   var prefs = readPrefs();
   var appTheme = null; // the palette the reader app needs while it recolours the page
-  var themeMenu = null;
+  var menu = null; // the settings menu, once the header is there
 
   root.classList.add("az-js");
   applyPrefs();
@@ -102,7 +102,7 @@
     if (found === appTheme) { return; }
     appTheme = found;
     applyPrefs();
-    if (themeMenu) { themeMenu.hidden = !!appTheme; }
+    if (menu) { menu.showTheme(); }
   }
 
   // The apps add these marks while the page loads, or later when the
@@ -119,37 +119,133 @@
   }
 
   // ---- every page ----------------------------------------------------------
-  // The toolbar. Kiwix for Android leaves the elements of class navbox out
-  // when it reads a page aloud, so the reader does not hear the buttons.
-  function toolBox() {
-    var box = document.createElement("div");
-    box.className = "az-tools navbox";
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", "表示の設定");
-    return box;
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) { e.className = className; }
+    if (text) { e.textContent = text; }
+    return e;
   }
 
-  // A palette changes no sizes, so the reading position stays as it is.
-  function addThemeMenu(box) {
-    var label = document.createElement("label");
-    var select = document.createElement("select");
-    label.appendChild(document.createTextNode("配色"));
-    for (var i = 0; i < THEMES.length; i++) {
-      var option = document.createElement("option");
-      option.value = THEMES[i][0];
-      option.textContent = THEMES[i][1];
-      select.appendChild(option);
+  // The settings menu: a button in the header that opens a panel over the
+  // page. Not <details>, which Kiwix for iOS and macOS opens on every page
+  // load. Kiwix for Android leaves the elements of class navbox out when it
+  // reads a page aloud, so the reader does not hear the menu.
+  function buildMenu(header) {
+    var box = el("div", "az-menu navbox");
+    var button = el("button", "az-menu-button", "表示設定");
+    var panel = el("div", "az-panel");
+    var rows = 0;
+    var themeRow = null;
+    button.type = "button";
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "az-panel");
+    panel.id = "az-panel";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", "表示の設定");
+    panel.hidden = true;
+    box.appendChild(button);
+    box.appendChild(panel);
+    header.appendChild(box);
+
+    function setOpen(open) {
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", open ? "true" : "false");
     }
-    select.value = chosenTheme();
-    select.addEventListener("change", function () {
-      prefs.theme = select.value;
-      applyPrefs();
-      savePrefs();
+    button.addEventListener("click", function () { setOpen(panel.hidden); });
+    document.addEventListener("click", function (ev) {
+      if (!panel.hidden && !box.contains(ev.target)) { setOpen(false); }
     });
-    label.appendChild(select);
-    label.hidden = !!appTheme;
-    box.appendChild(label);
-    themeMenu = label;
+    document.addEventListener("keydown", function (ev) {
+      if (!panel.hidden && (ev.key === "Escape" || ev.key === "Esc")) {
+        setOpen(false);
+        button.focus();
+      }
+    });
+
+    function row(name, label, role) {
+      var r = el("div", "az-row");
+      var caption = el("span", "az-label", label);
+      caption.id = "az-label-" + name;
+      r.setAttribute("role", role);
+      r.setAttribute("aria-labelledby", caption.id);
+      r.appendChild(caption);
+      panel.appendChild(r);
+      rows++;
+      return r;
+    }
+
+    // A setting with a few values: radio buttons, which a screen reader
+    // announces as one group and the arrow keys move through.
+    function choice(name, label, options, current, onPick) {
+      var r = row(name, label, "radiogroup");
+      var seg = el("span", "az-seg");
+      for (var i = 0; i < options.length; i++) {
+        var item = el("label");
+        var input = el("input");
+        input.type = "radio";
+        input.name = "az-" + name;
+        input.value = options[i][0];
+        input.checked = options[i][0] === current;
+        input.addEventListener("change", function () {
+          if (this.checked) { onPick(this.value); }
+        });
+        item.appendChild(input);
+        item.appendChild(el("span", "", options[i][1]));
+        seg.appendChild(item);
+      }
+      r.appendChild(seg);
+      return r;
+    }
+
+    // Buttons that stay focusable when they can do nothing, so that a
+    // keyboard keeps its place: aria-disabled instead of disabled.
+    function actions(name, label, list) {
+      var r = row(name, label, "group");
+      var seg = el("span", "az-seg");
+      var made = {};
+      for (var i = 0; i < list.length; i++) {
+        var spec = list[i];
+        var b = spec.text ? el("button", "", spec.text) : el("output", "az-value");
+        if (spec.text) {
+          b.type = "button";
+          if (spec.name) { b.setAttribute("aria-label", spec.name); }
+          b.addEventListener("click", function (act) {
+            return function () {
+              if (this.getAttribute("aria-disabled") !== "true") { act(); }
+            };
+          }(spec.act));
+        } else {
+          b.setAttribute("aria-live", "polite");
+        }
+        made[spec.key] = b;
+        seg.appendChild(b);
+      }
+      r.appendChild(seg);
+      return made;
+    }
+
+    menu = {
+      panel: panel,
+      choice: choice,
+      actions: actions,
+      // The palette: the last row on a reading page, the only one elsewhere.
+      // It is hidden while the reader app recolours the page.
+      addTheme: function () {
+        themeRow = choice("theme", "配色", THEMES, chosenTheme(), function (value) {
+          prefs.theme = value;
+          applyPrefs();
+          savePrefs();
+        });
+        menu.showTheme();
+      },
+      showTheme: function () {
+        if (!themeRow) { return; }
+        themeRow.hidden = !!appTheme;
+        box.hidden = rows === 1 && !!appTheme;
+        if (box.hidden) { setOpen(false); }
+      }
+    };
+    return menu;
   }
 
   // A printout shows the table of contents and the card as well, which are
@@ -175,11 +271,7 @@
     var header = document.querySelector("header.site");
     initPrint();
     if (!body || !body.classList.contains("reading") || !book) {
-      if (header) {
-        var box = toolBox();
-        addThemeMenu(box);
-        header.appendChild(box);
-      }
+      if (header) { buildMenu(header).addTheme(); }
       return;
     }
     root.classList.add("az-reading");
@@ -188,7 +280,7 @@
     var text = book.querySelector(".main_text") || book;
     var model = scrollModel();
     var glide = { target: 0, frame: 0, time: 0, at: 0 };
-    var buttons = {};
+    var size = null; // the text size controls of the menu
     var anchor = null; // the reading position, valid while the scroll offsets equal anchorAt
     var anchorAt = null;
     var scrollFrame = 0;
@@ -344,15 +436,22 @@
       };
     }
 
-    // null means "at the start": the title is in view.
+    // null means "at the start": the title is in view. An open menu lies
+    // over the start corner of vertical text, so it is out of sight while
+    // the corner is looked at.
     function savePosition() {
       var box = contentBox();
+      var cover = menu && !menu.panel.hidden ? menu.panel : null;
       var pos;
       if (vertical()) {
+        if (cover) { cover.style.visibility = "hidden"; }
         pos = caretAt(box.right - 4, box.top + 4);
+        if (cover) { cover.style.visibility = ""; }
       } else {
         if (book.getBoundingClientRect().top >= 0) { return null; }
+        if (cover) { cover.style.visibility = "hidden"; }
         pos = caretAt(box.left + 4, 4);
+        if (cover) { cover.style.visibility = ""; }
       }
       if (!pos || !book.contains(pos.node) || (meta && meta.contains(pos.node))) { return null; }
       // In ruby text, which the next change may hide, take the start of the ruby.
@@ -441,45 +540,46 @@
       placeFooter();
       setVerticalHandlers();
       keepPosition(pos);
-      refreshButtons();
+      refreshSize();
     }
 
-    // ---- toolbar ---------------------------------------------------------
-    // A switch is named by its text, and aria-pressed says whether it is on.
-    // The size buttons are named in words: "Ａ－" says little when read out.
-    function addButton(box, name, label, title, onClick) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      b.title = title;
-      if (name === "smaller" || name === "larger") { b.setAttribute("aria-label", title); }
-      b.addEventListener("click", function () { change(onClick); });
-      box.appendChild(b);
-      buttons[name] = b;
+    // ---- settings menu ---------------------------------------------------
+    function setScale(value) {
+      return function () { change(function () { prefs.scale = value(); }); };
     }
 
-    function refreshButtons() {
-      if (!buttons.vertical) { return; }
-      buttons.vertical.setAttribute("aria-pressed", prefs.vertical ? "true" : "false");
-      buttons.gothic.setAttribute("aria-pressed", prefs.gothic ? "true" : "false");
-      if (buttons.ruby) { buttons.ruby.setAttribute("aria-pressed", prefs.ruby === false ? "false" : "true"); }
-      buttons.smaller.disabled = scale() <= MIN_SCALE;
-      buttons.larger.disabled = scale() >= MAX_SCALE;
+    function refreshSize() {
+      if (!size) { return; }
+      var s = scale();
+      size.value.textContent = Math.round(s * 100) + "%";
+      size.smaller.setAttribute("aria-disabled", s <= MIN_SCALE ? "true" : "false");
+      size.larger.setAttribute("aria-disabled", s >= MAX_SCALE ? "true" : "false");
+      size.reset.setAttribute("aria-disabled", s === 1 ? "true" : "false");
     }
 
-    function buildTools() {
+    function buildMenuItems() {
       if (!header) { return; }
-      var box = toolBox();
-      addButton(box, "vertical", "縦書き", "縦書きと横書きを切り替え", function () { prefs.vertical = !prefs.vertical; });
-      addButton(box, "gothic", "ゴシック", "明朝体とゴシック体を切り替え", function () { prefs.gothic = !prefs.gothic; });
+      var m = buildMenu(header);
+      m.choice("dir", "向き", [["v", "縦書き"], ["h", "横書き"]], prefs.vertical ? "v" : "h", function (v) {
+        change(function () { prefs.vertical = v === "v"; });
+      });
+      m.choice("face", "書体", [["mincho", "明朝"], ["gothic", "ゴシック"]], prefs.gothic ? "gothic" : "mincho", function (v) {
+        change(function () { prefs.gothic = v === "gothic"; });
+      });
       if (book.querySelector("rt")) {
-        addButton(box, "ruby", "振り仮名", "振り仮名の表示を切り替え", function () { prefs.ruby = prefs.ruby === false; });
+        m.choice("ruby", "振り仮名", [["on", "表示"], ["off", "隠す"]], prefs.ruby === false ? "off" : "on", function (v) {
+          change(function () { prefs.ruby = v === "on"; });
+        });
       }
-      addButton(box, "smaller", "Ａ－", "文字を小さく", function () { prefs.scale = Math.max(MIN_SCALE, Math.round(scale() * 10 - 1) / 10); });
-      addButton(box, "larger", "Ａ＋", "文字を大きく", function () { prefs.scale = Math.min(MAX_SCALE, Math.round(scale() * 10 + 1) / 10); });
-      addThemeMenu(box);
-      header.appendChild(box);
-      refreshButtons();
+      // "Ａ－" says little when read out: the size buttons are named in words.
+      size = m.actions("size", "文字の大きさ", [
+        { key: "smaller", text: "Ａ－", name: "文字を小さく", act: setScale(function () { return Math.max(MIN_SCALE, Math.round(scale() * 10 - 1) / 10); }) },
+        { key: "value" },
+        { key: "larger", text: "Ａ＋", name: "文字を大きく", act: setScale(function () { return Math.min(MAX_SCALE, Math.round(scale() * 10 + 1) / 10); }) },
+        { key: "reset", text: "標準", name: "文字の大きさを標準に戻す", act: setScale(function () { return 1; }) }
+      ]);
+      m.addTheme();
+      refreshSize();
     }
 
     // Hidden ruby is display: none, which screen readers and the read-aloud
@@ -678,7 +778,7 @@
     }
 
     // ---- start -----------------------------------------------------------
-    buildTools();
+    buildMenuItems();
     markRuby();
     initLinks();
     initNotes();

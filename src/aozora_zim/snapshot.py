@@ -57,8 +57,6 @@ PERSON_BUCKETS = 4
 MANIFEST = re.compile(r"manifest-(\d{6})\.json")
 OURS = re.compile(r"manifest-\d{6}\.json|state-\d{6}\.sqlite\.xz|shard-[a-z0-9]+-[0-9a-f]{16}\.tar\.xz")
 RELEASE_BODY = (
-    "aozora-zim の CI が使う作業用スナップショット（ミラーと状態データベース）。"
-    "下書きのまま、update ワークフローが自動で更新する。公開・編集しないこと。\n\n"
     "Working state of the aozora-zim CI (mirror and state database). "
     "Kept as a draft and updated by the update workflow; do not publish or edit."
 )
@@ -114,7 +112,8 @@ class ReleaseStore:
         self.tag = tag
         self.release = gh.release(tag)
         if self.release is not None and not self.release["draft"]:
-            raise SnapshotError(f"release {tag} 已经公开。快照只放在草稿 release 里：先把它改回草稿，或者换一个 --tag")
+            raise SnapshotError(f"release {tag} is published. Snapshots go only in a draft release: make it a draft again, "
+                                    "or use another --tag")
         self._assets = {a["name"]: a for a in gh.assets(self.release)} if self.release else {}
 
     def names(self) -> dict[str, int]:
@@ -188,7 +187,7 @@ def push(work_dir: Path, store: Store, keep: int = 3, catalog: Catalog | None = 
     mirror = Mirror(work_dir / "mirror")
     state_path = work_dir / "state.sqlite"
     if not state_path.is_file():
-        raise SnapshotError(f"{state_path} 不存在，没有可上传的内容")
+        raise SnapshotError(f"{state_path} does not exist: nothing to upload")
     state = State(state_path)
     try:
         if catalog is None:
@@ -210,7 +209,7 @@ def push(work_dir: Path, store: Store, keep: int = 3, catalog: Catalog | None = 
             try:
                 manifests[s] = _read_manifest(store, s, tmp)
             except (OSError, ValueError) as exc:  # unreadable: pruned below like any old snapshot
-                log(f"  跳过读不了的 manifest-{s:06d}.json：{exc}")
+                log(f"  skipping manifest-{s:06d}.json, which cannot be read: {exc}")
         known = {e["name"]: e for m in manifests.values() for e in m["shards"]}
 
         groups: dict[str, list[tuple[str, Path]]] = defaultdict(list)
@@ -232,7 +231,7 @@ def push(work_dir: Path, store: Store, keep: int = 3, catalog: Catalog | None = 
                 uploaded += 1
                 sent += entry["size"]
                 dest.unlink()
-                log(f"  上传 {name}（{entry['files']} 个文件，{entry['size'] / 1e6:.1f} MB）")
+                log(f"  uploading {name} ({entry['files']} files, {entry['size'] / 1e6:.1f} MB)")
             shards.append(entry)
 
         state_name = f"state-{seq:06d}.sqlite.xz"
@@ -277,7 +276,7 @@ def pull(work_dir: Path, store: Store, force: bool = False,
     mirror_root = work_dir / "mirror"
     if state_path.exists() or (mirror_root.is_dir() and any(mirror_root.iterdir())):
         if not force:
-            raise SnapshotError(f"{work_dir} 里已经有状态库或镜像。要用快照覆盖它们，加 --force")
+            raise SnapshotError(f"{work_dir} already has a state database or mirror. To overwrite them with the snapshot, add --force")
         for suffix in ("", "-wal", "-shm"):
             state_path.with_name(state_path.name + suffix).unlink(missing_ok=True)
         shutil.rmtree(mirror_root, ignore_errors=True)
@@ -286,7 +285,7 @@ def pull(work_dir: Path, store: Store, force: bool = False,
         tmp = Path(tmpdir)
         manifest = _read_manifest(store, seqs[-1], tmp)
         if manifest.get("format") != FORMAT:
-            raise SnapshotError(f"快照格式 {manifest.get('format')} 不是这个版本能读的 {FORMAT}")
+            raise SnapshotError(f"snapshot format {manifest.get('format')} is not {FORMAT}, the one this version reads")
         for entry in manifest["shards"]:
             path = _fetch(store, entry, tmp)
             with lzma.open(path) as xz, tarfile.open(fileobj=xz, mode="r|") as tar:
@@ -294,8 +293,8 @@ def pull(work_dir: Path, store: Store, force: bool = False,
             path.unlink()
         path = _fetch(store, manifest["state"], tmp)
         _unxz(path, state_path)
-    log(f"已恢复快照 {manifest['seq']}（{manifest['created']}）：{manifest['files']:,} 个文件，"
-        f"{manifest['bytes'] / 1e6:.1f} MB，{manifest['withheld']} 个只留校验头")
+    log(f"Restored snapshot {manifest['seq']} ({manifest['created']}): {manifest['files']:,} files, "
+        f"{manifest['bytes'] / 1e6:.1f} MB, {manifest['withheld']} kept as validators only")
     return manifest
 
 
@@ -377,7 +376,7 @@ def _fetch(store: Store, entry: dict[str, Any], tmp: Path) -> Path:
     dest = tmp / entry["name"]
     store.download(entry["name"], dest)
     if dest.stat().st_size != entry["size"] or _sha256(dest) != entry["sha256"]:
-        raise SnapshotError(f"{entry['name']} 的大小或校验和不对，快照可能已损坏")
+        raise SnapshotError(f"{entry['name']} has the wrong size or checksum: the snapshot may be damaged")
     return dest
 
 

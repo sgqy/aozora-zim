@@ -35,7 +35,7 @@ def token_from_env() -> str:
         res = subprocess.run([gh, "auth", "token"], capture_output=True, text=True)
         if res.returncode == 0 and res.stdout.strip():
             return res.stdout.strip()
-    raise GitHubError("没有 GitHub 令牌：设置环境变量 GITHUB_TOKEN，或者先运行 gh auth login")
+    raise GitHubError("no GitHub token: set GITHUB_TOKEN, or run gh auth login first")
 
 
 def repo_from_env() -> str:
@@ -48,7 +48,7 @@ def repo_from_env() -> str:
         m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", res.stdout.strip())
         if m:
             return m[1]
-    raise GitHubError("不知道是哪个仓库：用 --repo OWNER/NAME 指定")
+    raise GitHubError("which repository? Give it with --repo OWNER/NAME")
 
 
 def _chunks(f: BinaryIO, size: int = 1 << 20) -> Iterator[bytes]:
@@ -136,14 +136,14 @@ class GitHub:
             except httpx.TransportError as exc:
                 error = repr(exc)
             time.sleep(self.pause * 2**attempt)
-        raise GitHubError(f"下载 {asset['name']} 失败：{error}")
+        raise GitHubError(f"download of {asset['name']} failed: {error}")
 
     def upload(self, release: dict[str, Any], path: Path, name: str,
                content_type: str = "application/octet-stream") -> dict[str, Any]:
         """Upload a file as an asset. A leftover asset of the same name (from a failed try) is replaced."""
         size = path.stat().st_size
         if size >= MAX_ASSET:
-            raise GitHubError(f"{name} 有 {size:,} 字节，超过 GitHub release 单个文件 2 GiB 的上限")
+            raise GitHubError(f"{name} has {size:,} bytes, over the 2 GiB limit for a file of a GitHub release")
         url = release["upload_url"].split("{", 1)[0]
         error = ""
         for attempt in range(3):
@@ -163,7 +163,7 @@ class GitHub:
                 if asset["name"] == name:
                     self.delete_asset(asset)
             time.sleep(self.pause * 2**attempt)
-        raise GitHubError(f"上传 {name} 失败：{error}")
+        raise GitHubError(f"upload of {name} failed: {error}")
 
     def delete_asset(self, asset: dict[str, Any]) -> None:
         self._request("DELETE", f"{self.api}/repos/{self.repo}/releases/assets/{asset['id']}", ok=(204, 404))

@@ -1,0 +1,42 @@
+{
+ "by-2.1-jp.ja": {
+  "url": "https://creativecommons.org/licenses/by/2.1/jp/legalcode.ja",
+  "retrieved": "2026-12-12",
+  "sha256": "cd7ba1b952798ac27ce61231878e060750557d23458c6e2a267bf42849f1638d"
+ },
+ "by-sa-2.1-jp.ja": {
+  "url": "https://creativecommons.org/licenses/by-sa/2.1/jp/legalcode.ja",
+  "retrieved": "2026-12-12",
+  "sha256": "03547e3da004a4bb12395696a818e00bf1bc69753bec7f0f0596ed4620bd4a6b"
+ },
+ "by-4.0.ja": {
+  "url": "https://creativecommons.org/licenses/by/4.0/legalcode.ja",
+  "retrieved": "2026-12-12",
+  "sha256": "0aee48ab00b6aea57040741d32279e143b90e8d9e9fd1bf98d5ee3d8ca26f228"
+ },
+ "by-4.0.en": {
+  "url": "https://creativecommons.org/licenses/by/4.0/legalcode.en",
+  "retrieved": "2026-12-12",
+  "sha256": "af85d252aa55c8ccc33d2a89f2e16b766a1868e634f1d0ba1d401ab69320eca2"
+ },
+ "by-sa-4.0.ja": {
+  "url": "https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja",
+  "retrieved": "2026-12-12",
+  "sha256": "17111f8e631abd251a6e4a137c86bd7c02eb01a6a45e8f6c63bc97838c5f1f08"
+ },
+ "by-sa-4.0.en": {
+  "url": "https://creativecommons.org/licenses/by-sa/4.0/legalcode.en",
+  "retrieved": "2026-12-12",
+  "sha256": "90c4db6769d059f7c42902c51ce3a8f91784b488642d63b752060054df7a21d3"
+ },
+ "cc0-1.0.ja": {
+  "url": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.ja",
+  "retrieved": "2026-12-12",
+  "sha256": "2bbdb3d70700c8ae4a1721075f2b32bc898357c130926a705ec58a3c2a7c07a5"
+ },
+ "cc0-1.0.en": {
+  "url": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+  "retrieved": "2026-12-12",
+  "sha256": "ead3ed533e9a2e2a9db04dac3ce360d769996092ebe533232026f961fd9fdf55"
+ }
+}

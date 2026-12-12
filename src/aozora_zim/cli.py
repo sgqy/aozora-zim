@@ -22,80 +22,83 @@ def _ids(text: str) -> set[int]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="aozora-zim", description="把青空文库做成纯文本的 Kiwix ZIM（非官方）")
+    p = argparse.ArgumentParser(prog="aozora-zim", description="Build an unofficial, text-only Kiwix ZIM of Aozora Bunko")
     p.add_argument("--work", type=Path, default=Path(os.environ.get("AOZORA_ZIM_WORK", "work")),
-                   help="存放镜像和状态库的目录（默认 ./work）")
+                   help="directory of the mirror and the state database (default ./work, or $AOZORA_ZIM_WORK)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("sync", help="核对索引，只温和地抓取新增或更新的文件")
-    s.add_argument("--interval", type=float, default=1.0, help="两次请求开始之间的最小间隔（秒，默认 1.0）")
-    s.add_argument("--contact", help="附在 User-Agent 里的联系方式。不给时依次取环境变量 AOZORA_ZIM_CONTACT、"
-                   "GitHub Actions 所在仓库的地址、本机 src/aozora_zim/_local.py 里的 CONTACT")
-    s.add_argument("--no-persons", action="store_true", help="不抓作家页（人物介绍）")
-    s.add_argument("--cards", action="store_true", help="同时抓图书卡片（作品介绍、备注）")
-    s.add_argument("--no-renewal", action="store_true", help="不核对新馆（aozora-renewal.cloud）的索引")
+    s = sub.add_parser("sync", help="check the indexes, then gently fetch only new or changed files")
+    s.add_argument("--interval", type=float, default=1.0, help="seconds between the starts of two requests, at least (default 1.0)")
+    s.add_argument("--contact", help="contact for the User-Agent. Default: $AOZORA_ZIM_CONTACT, then the repository URL "
+                   "in GitHub Actions, then CONTACT in src/aozora_zim/_local.py")
+    s.add_argument("--no-persons", action="store_true", help="do not fetch the author pages (biographies)")
+    s.add_argument("--cards", action="store_true", help="also fetch the book cards (work descriptions and notes)")
+    s.add_argument("--no-renewal", action="store_true", help="do not read the index of the renewal site (aozora-renewal.cloud)")
     s.add_argument("--revalidate", type=float, default=0.0, metavar="FRACTION",
-                   help="按上次确认时间从旧到新，取这个比例的已知文件做条件 GET 复查")
-    s.add_argument("--only-persons", type=_ids, metavar="IDS", help="只处理这些人物 ID 的作品（逗号分隔）")
-    s.add_argument("--limit", type=int, help="本次最多抓取的文件数")
+                   help="recheck this fraction of the known files with a conditional GET, least recently checked first")
+    s.add_argument("--only-persons", type=_ids, metavar="IDS", help="only the works of these person IDs (comma-separated)")
+    s.add_argument("--limit", type=int, help="fetch at most this many files")
     s.add_argument("--max-minutes", type=float, metavar="MINUTES",
-                   help="运行这么久以后不再开始新的下载，剩下的留给下次运行")
-    s.add_argument("--dry-run", action="store_true", help="只显示核对结果和抓取计划")
+                   help="start no download after this many minutes; the rest is left to the next run")
+    s.add_argument("--dry-run", action="store_true", help="only show the checks and the plan")
     s.add_argument("--fresh", action="store_true",
-                   help="允许大批下载：镜像里没有的文件超过 500 个（如首次全量抓取）也照常抓取，直到抓完")
+                   help="allow a bulk download: fetch even more than 500 files the mirror lacks "
+                        "(the first full sync, say), until all are there")
     s.add_argument("--accept-index", action="store_true",
-                   help="索引和上次相比变化太大时，确认无误，照常采用新索引")
+                   help="take the new index although it changed too much since the last run (once you have checked it)")
 
-    b = sub.add_parser("build", help="从镜像生成 ZIM")
-    b.add_argument("--out", type=Path, default=Path("out"), help="输出目录（默认 ./out）")
-    b.add_argument("--output", type=Path, help="指定输出文件名")
-    b.add_argument("--name", help="ZIM 的 Name 元数据（默认 aozorabunko_ja_all；只收部分作品时默认 aozorabunko_ja_sample）")
-    b.add_argument("--flavour", help="ZIM 的 Flavour 元数据（默认 nopic；加 --include-copyrighted 时为 nopic-private）")
-    b.add_argument("--title", default="青空文庫", help="ZIM 的 Title 元数据（默认 青空文庫）")
+    b = sub.add_parser("build", help="build the ZIM from the mirror")
+    b.add_argument("--out", type=Path, default=Path("out"), help="output directory (default ./out)")
+    b.add_argument("--output", type=Path, help="output file name")
+    b.add_argument("--name", help="Name metadata (default aozorabunko_ja_all; aozorabunko_ja_sample for a partial build)")
+    b.add_argument("--flavour", help="Flavour metadata (default nopic; nopic-private with --include-copyrighted)")
+    b.add_argument("--title", default="青空文庫", help="Title metadata (default 青空文庫)")
     b.add_argument("--publisher", default=os.environ.get("AOZORA_ZIM_PUBLISHER", "aozora-zim"),
-                   help="ZIM 的 Publisher 元数据（默认 aozora-zim，也可用环境变量 AOZORA_ZIM_PUBLISHER）")
+                   help="Publisher metadata (default aozora-zim, or $AOZORA_ZIM_PUBLISHER)")
     b.add_argument("--include-copyrighted", action="store_true",
-                   help="收入仍受著作权保护的作品（仅限私人使用，不要分发）")
-    b.add_argument("--no-external", action="store_true", help="不为外部网站发布的作品生成书目页")
-    b.add_argument("--only-persons", type=_ids, metavar="IDS", help="只收这些人物 ID 的作品（逗号分隔，试做用）")
-    b.add_argument("--limit", type=int, help="最多收录的作品数（试做用）")
-    b.add_argument("--no-fulltext", action="store_true", help="不建全文索引")
-    b.add_argument("--date", help="ZIM 的 Date 元数据（YYYY-MM-DD，默认今天）")
-    b.add_argument("--workers", type=int, help="转换用的进程数（默认 CPU 核数减 1）")
+                   help="include works still under copyright (for private use only: do not share the result)")
+    b.add_argument("--no-external", action="store_true", help="no pages for the works whose text is on other websites")
+    b.add_argument("--only-persons", type=_ids, metavar="IDS", help="only the works of these person IDs (comma-separated; for trial builds)")
+    b.add_argument("--limit", type=int, help="include at most this many works (for trial builds)")
+    b.add_argument("--no-fulltext", action="store_true", help="no full-text index")
+    b.add_argument("--no-fonts", action="store_true",
+                   help="do not embed the reading fonts (then the build downloads nothing)")
+    b.add_argument("--date", help="Date metadata (YYYY-MM-DD, default today)")
+    b.add_argument("--workers", type=int, help="conversion processes (default: CPU cores minus 1)")
 
-    sv = sub.add_parser("serve", help="用 Docker 里的 kiwix-serve 打开 ZIM（本机检查用）")
-    sv.add_argument("--out", type=Path, default=Path("out"), help="放 ZIM 的目录（默认 ./out，目录里的 .zim 全部提供）")
-    sv.add_argument("--port", type=int, default=8080, help="本机端口（默认 8080，只监听 127.0.0.1）")
-    sv.add_argument("--image", default=KIWIX_IMAGE, help=f"kiwix-serve 镜像（默认 {KIWIX_IMAGE}）")
-    sv.add_argument("--stop", action="store_true", help="停止正在运行的 kiwix-serve")
+    sv = sub.add_parser("serve", help="serve the ZIMs with kiwix-serve in Docker (for local checks)")
+    sv.add_argument("--out", type=Path, default=Path("out"), help="directory of the ZIMs (default ./out; every .zim in it is served)")
+    sv.add_argument("--port", type=int, default=8080, help="local port (default 8080, on 127.0.0.1 only)")
+    sv.add_argument("--image", default=KIWIX_IMAGE, help=f"kiwix-serve image (default {KIWIX_IMAGE})")
+    sv.add_argument("--stop", action="store_true", help="stop the running kiwix-serve")
 
-    ck = sub.add_parser("check", help="用 Docker 里的 zimcheck 检查 ZIM")
-    ck.add_argument("zim", type=Path, help="要检查的 ZIM 文件")
-    ck.add_argument("--image", default=ZIMTOOLS_IMAGE, help=f"zim-tools 镜像（默认 {ZIMTOOLS_IMAGE}）")
+    ck = sub.add_parser("check", help="check a ZIM with zimcheck in Docker")
+    ck.add_argument("zim", type=Path, help="the ZIM file to check")
+    ck.add_argument("--image", default=ZIMTOOLS_IMAGE, help=f"zim-tools image (default {ZIMTOOLS_IMAGE})")
 
-    sub.add_parser("report", help="显示上次同步的摘要和核对事件")
+    sub.add_parser("report", help="show the summary, checks and events of the last sync")
 
-    cv = sub.add_parser("convert", help="把镜像里的一部作品转换成 HTML 文件（检查用）")
-    cv.add_argument("work_id", type=int, help="作品 ID（图书卡片编号）")
-    cv.add_argument("-o", "--output", type=Path, help="输出的 HTML 文件（默认 book-<作品 ID>.html）")
+    cv = sub.add_parser("convert", help="convert one work of the mirror to an HTML file (for checks)")
+    cv.add_argument("work_id", type=int, help="work ID (the number of its book card)")
+    cv.add_argument("-o", "--output", type=Path, help="output HTML file (default book-<work ID>.html)")
 
-    sn = sub.add_parser("snapshot", help="把镜像和状态库存进永久存储，或从那里取回（CI 的跨次状态）")
+    sn = sub.add_parser("snapshot", help="store the mirror and the state database, or fetch them back (the state CI keeps between runs)")
     sn.add_argument("action", choices=["pull", "push", "info"],
-                    help="pull：取回最新快照；push：上传新快照；info：显示最新快照的概况")
+                    help="pull: fetch the latest snapshot; push: upload a new one; info: describe the latest one")
     where = sn.add_mutually_exclusive_group()
-    where.add_argument("--repo", help="存在这个 GitHub 仓库的草稿 release 里（OWNER/NAME，默认取 GITHUB_REPOSITORY 或 origin）")
-    where.add_argument("--dir", type=Path, help="改存在本机这个目录里")
-    sn.add_argument("--tag", default="mirror-snapshot", help="草稿 release 的标签（默认 mirror-snapshot）")
-    sn.add_argument("--keep", type=int, default=3, help="push 后保留最新的几份快照（默认 3）")
-    sn.add_argument("--force", action="store_true", help="pull 时覆盖 --work 里已有的状态库和镜像")
+    where.add_argument("--repo", help="keep them in a draft release of this GitHub repository (OWNER/NAME; default $GITHUB_REPOSITORY or origin)")
+    where.add_argument("--dir", type=Path, help="keep them in this local directory instead")
+    sn.add_argument("--tag", default="mirror-snapshot", help="tag of the draft release (default mirror-snapshot)")
+    sn.add_argument("--keep", type=int, default=3, help="snapshots to keep after a push, newest first (default 3)")
+    sn.add_argument("--force", action="store_true", help="on pull, overwrite the state database and mirror in --work")
     sn.add_argument("--allow-empty", action="store_true",
-                    help="pull 时还没有任何快照也算成功（第一次运行时用；否则退出码为 3）")
+                    help="on pull, succeed when there is no snapshot yet (for the first run; otherwise exit code 3)")
 
-    pb = sub.add_parser("publish", help="把构建好的 ZIM 发布成 GitHub release；输入和上次相同时跳过")
-    pb.add_argument("report", type=Path, help="build 写出的 .report.json，ZIM 要在同一个目录里")
-    pb.add_argument("--repo", help="GitHub 仓库（OWNER/NAME，默认取 GITHUB_REPOSITORY 或 origin）")
-    pb.add_argument("--public", action="store_true", help="直接公开发布（默认是只有协作者能看到的草稿）")
-    pb.add_argument("--force", action="store_true", help="输入和上次相同也发布")
+    pb = sub.add_parser("publish", help="publish a built ZIM as a GitHub release; skipped when its inputs are those of the last one")
+    pb.add_argument("report", type=Path, help="the .report.json of the build, next to its ZIM")
+    pb.add_argument("--repo", help="GitHub repository (OWNER/NAME; default $GITHUB_REPOSITORY or origin)")
+    pb.add_argument("--public", action="store_true", help="publish at once (default: a draft that only collaborators see)")
+    pb.add_argument("--force", action="store_true", help="publish even when the inputs are those of the last release")
     return p
 
 
@@ -118,7 +121,7 @@ def cmd_build(a: argparse.Namespace) -> int:
     opts = BuildOptions(
         work_dir=a.work, out_dir=a.out, output=a.output, name=a.name, flavour=flavour, title=a.title,
         publisher=a.publisher, include_copyrighted=a.include_copyrighted, include_external=not a.no_external,
-        only_persons=a.only_persons, limit=a.limit, fulltext=not a.no_fulltext, date=a.date,
+        only_persons=a.only_persons, limit=a.limit, fulltext=not a.no_fulltext, date=a.date, fonts=not a.no_fonts,
     )
     if a.workers:
         opts.workers = a.workers
@@ -133,7 +136,7 @@ def cmd_build(a: argparse.Namespace) -> int:
 def _docker() -> str:
     exe = shutil.which("docker")
     if not exe:
-        sys.exit("找不到 docker")
+        sys.exit("docker not found")
     return exe
 
 
@@ -175,8 +178,8 @@ def _running_server(docker: str) -> _Server | None:
 
 
 def _announce(verb: str, out: Path, zims: list[str], port: int, stream: TextIO) -> None:
-    print(f"kiwix-serve {verb}：{out} 里的 {'、'.join(zims)}", file=stream)
-    print(f"http://127.0.0.1:{port}/  （停止：aozora-zim serve --stop）", file=stream)
+    print(f"kiwix-serve {verb}: {', '.join(zims)} in {out}", file=stream)
+    print(f"http://127.0.0.1:{port}/  (to stop it: aozora-zim serve --stop)", file=stream)
 
 
 def _refresh_server(out: Path, docker: str | None) -> None:
@@ -191,28 +194,28 @@ def _refresh_server(out: Path, docker: str | None) -> None:
     try:
         zims = _start_server(docker, out, server.port, server.image)
     except subprocess.CalledProcessError as exc:
-        print(f"kiwix-serve 没能重启：{(exc.stderr or '').strip()}。请运行 aozora-zim serve。", file=sys.stderr)
+        print(f"kiwix-serve did not restart: {(exc.stderr or '').strip()}. Run aozora-zim serve.", file=sys.stderr)
         return
     if zims:
-        _announce("已重启", out, zims, server.port, sys.stderr)
+        _announce("restarted", out, zims, server.port, sys.stderr)
     else:
-        print(f"kiwix-serve 已停止：{out} 里没有 ZIM 文件", file=sys.stderr)
+        print(f"kiwix-serve stopped: no ZIM file in {out}", file=sys.stderr)
 
 
 def cmd_serve(a: argparse.Namespace) -> int:
     docker = _docker()
     if a.stop:
         subprocess.run([docker, "rm", "-f", CONTAINER], capture_output=True)
-        print("已停止")
+        print("stopped")
         return 0
     out = a.out.resolve()
     try:
         zims = _start_server(docker, out, a.port, a.image)
     except subprocess.CalledProcessError as exc:
-        sys.exit(f"kiwix-serve 没能启动：{(exc.stderr or '').strip()}")
+        sys.exit(f"kiwix-serve did not start: {(exc.stderr or '').strip()}")
     if not zims:
-        sys.exit(f"{out} 里没有 ZIM 文件")
-    _announce("已启动", out, zims, a.port, sys.stdout)
+        sys.exit(f"no ZIM file in {out}")
+    _announce("started", out, zims, a.port, sys.stdout)
     return 0
 
 
@@ -230,7 +233,7 @@ def cmd_report(a: argparse.Namespace) -> int:
     st = State(a.work / "state.sqlite")
     run = st.last_run()
     if run is None:
-        print("还没有同步记录")
+        print("no sync yet")
         return 0
     print(f"run {run['run_id']}  {run['started']} → {run['finished']}")
     print(json.dumps(json.loads(run["summary"] or "{}"), ensure_ascii=False, indent=2))
@@ -254,7 +257,7 @@ def cmd_convert(a: argparse.Namespace) -> int:
     w = catalog.works[a.work_id]
     main = w.main_file()
     if not main or not mirror.exists(main[1].url):
-        sys.exit("镜像里没有这部作品的文件")
+        sys.exit("the mirror has no file of this work")
     kind, ref = main
     b._init_worker({"listed": set(catalog.works), "persons": set(catalog.persons), "by_file": {}})
     _, conv, error = b._convert((w.id, kind, str(mirror.path_for(ref.url)), ref.url))
@@ -288,17 +291,17 @@ def cmd_snapshot(a: argparse.Namespace) -> int:
         elif a.action == "pull":
             result = snapshot.pull(a.work, store, force=a.force)
             if result is None:
-                print("还没有快照。", file=sys.stderr)
+                print("No snapshot yet.", file=sys.stderr)
                 return 0 if a.allow_empty else 3
             result = {k: v for k, v in result.items() if k != "shards"}
         else:
             result = snapshot.info(store)
             if result is None:
-                print("还没有快照。", file=sys.stderr)
+                print("No snapshot yet.", file=sys.stderr)
                 return 0
             result = {k: v for k, v in result.items() if k != "shards"}
     except (snapshot.SnapshotError, RuntimeError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -312,7 +315,7 @@ def cmd_publish(a: argparse.Namespace) -> int:
         gh = GitHub(a.repo or repo_from_env(), token_from_env())
         result = publish(gh, a.report, public=a.public, force=a.force)
     except (GitHubError, FileNotFoundError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -326,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is too much
+    logging.getLogger("fontTools").setLevel(logging.WARNING)  # it logs every step of the subsetting
     a = _parser().parse_args(argv)
     return {
         "sync": cmd_sync, "build": cmd_build, "serve": cmd_serve, "check": cmd_check,

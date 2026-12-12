@@ -1,32 +1,49 @@
 # aozora-zim
 
-把[青空文库](https://www.aozora.gr.jp/)温和地镜像到本地，再做成只含文本、适合直接阅读的 Kiwix ZIM 文件。这是非官方工具，生成的 ZIM 也不是青空文库的官方发行物。
+aozora-zim gently mirrors [Aozora Bunko](https://www.aozora.gr.jp/) (青空文庫), the Japanese digital library, and builds a text-only ZIM file of it for [Kiwix](https://kiwix.org/). It is unofficial: neither the tool nor its ZIM files come from Aozora Bunko.
 
-> An unofficial tool that politely mirrors Aozora Bunko, the Japanese digital library, and builds a text-only ZIM file for Kiwix. It keeps one readable page per work, sends at most one conditional request per second, and runs incrementally on GitHub Actions with its state kept in a draft release. The documentation is in Chinese.
+[日本語の説明](#日本語) · [中文说明](#中文)
 
-## 背景
+## Why it crawls
 
-以前的做法依赖官方 GitHub 仓库 `aozorabunko/aozorabunko`，这个仓库现在返回 404。2026-08-23 的“そらもよう”公告说，reception 服务器故障，GitHub 上的整套数据暂停提供。所以本工具直接从网站抓取，只抓 ZIM 需要的文件，并用多个互相独立的信号判断哪些文件需要更新。
+The usual source of the data, the GitHub repository `aozorabunko/aozorabunko`, returns 404. The notice of 2026-08-23 on そらもよう, the Aozora Bunko blog, says that the reception server failed and that the data on GitHub is paused. So aozora-zim reads the website itself. It fetches only the files the ZIM needs, and it cross-checks several independent signals to find what changed.
 
-截至 2026-12-12，旧馆（www.aozora.gr.jp）和新馆（www.aozora-renewal.cloud）的最新公开作品都停在 2026-08-20，收录数都是 17,840。
+As of 2026-12-12, both sites (the old www.aozora.gr.jp and the renewal www.aozora-renewal.cloud) list 17,840 works, the newest released on 2026-08-20.
 
-## ZIM 里有什么
+## What the ZIM holds
 
-- 每部作品一页正文。有 XHTML 版就用 XHTML 版，没有就把文本版转成 HTML。zip、PDF 和插图都不收。
-- Shift_JIS 转成 UTF-8，外字图片和带编码的外字注记换成对应的字，振假名保留。
-- 作家、作品五十音和新着三种索引，图书卡片，全文检索。阅读页可以切换竖排、字号、字体和振假名，所有页面可以选配色（“白”“セピア”“黒”）。有使用条件的作品在页面顶部写明许可并按许可着色。
-- 默认只收著作权已消灭的作品，以及文件末尾写明 CC BY 等自由许可的作品。
+- One page per work: the XHTML edition where there is one, otherwise the text edition turned into HTML. No zip, PDF or illustrations.
+- The text in UTF-8. Gaiji images, and gaiji notes that give a code, become the characters they stand for. Ruby is kept.
+- Indexes by author, by title (in gojūon order) and of new works; the book cards; a full-text index.
+- On the page of a work, a settings menu (表示設定) switches between vertical and horizontal writing and changes the typeface, ruby, text size and colours.
+- Two embedded fonts, Noto Serif JP and Noto Sans JP, cut down to the characters the pages use. They are the last choice before the generic family, so a system with Japanese fonts of its own keeps them.
+- Works out of copyright, and works whose colophon puts them under a free licence such as CC BY. These show their licence under the title, with a link to its full text, and have a tint of their own.
+- The full text of each Creative Commons licence the ZIM uses, to read offline: in Japanese, and for the 4.0 licences and CC0 in English as well.
 
-## 在本机运行
+The pages are in Japanese. The about page ends with a short summary in English.
 
-需要 [uv](https://docs.astral.sh/uv/) 和 Docker（Docker 只用于运行 kiwix-serve 和 zimcheck）。
+## Gentle crawling
+
+- One connection, one request at a time.
+- At least 1 s between the starts of two requests (`--interval`). After each request, at least as long again as it took: a slower server makes the crawl slower. Both waits get 0–20 % of jitter.
+- Conditional requests (`If-None-Match`, `If-Modified-Since`): an unchanged file costs a 304.
+- `robots.txt` is read first on each host, and its `Disallow`, `Crawl-delay` and `Request-rate` are obeyed.
+- The 19 works that exist only as text come in zips with illustrations. HTTP Range requests fetch only the `.txt` inside.
+- The User-Agent starts with `aozora-zim/<version>` and carries a contact: the repository URL in GitHub Actions; elsewhere `--contact`, `$AOZORA_ZIM_CONTACT`, or `CONTACT` in `src/aozora_zim/_local.py` (a file git and Docker ignore).
+- A sync stops before it fetches anything when the index changed far more than usual, or when it would download more than 500 files the mirror lacks (unless `--fresh`).
+
+A first full sync is about 19,000 requests, some 6 hours. A scheduled run (once a day at 03:23 JST, off by default) reads the indexes, fetches what is new or changed, and rechecks 1 % of the known files with conditional requests: about 180 requests and 3–4 minutes on a day without updates. Details are in [docs/incremental.md](docs/incremental.md) and [docs/publishing.md](docs/publishing.md).
+
+## Running it
+
+You need [uv](https://docs.astral.sh/uv/), and Docker for kiwix-serve and zimcheck.
 
 ```powershell
 uv sync
 uv run aozora-zim sync --dry-run
 ```
 
-`--dry-run` 只读 6 个索引页，打印核对结果和抓取计划，不下载作品文件。先试几位作家，例如夏目漱石（148）、比阿特丽克斯·波特（1505）和中谷宇吉郎（1569）：
+`--dry-run` reads the 6 index pages, prints the checks and the plan, and downloads no work. Try a few authors first, for example Natsume Sōseki (148), Beatrix Potter (1505) and Nakaya Ukichirō (1569):
 
 ```powershell
 uv run aozora-zim sync --only-persons 148,1505,1569
@@ -36,7 +53,7 @@ uv run aozora-zim sync --only-persons 148,1505,1569
 uv run aozora-zim build --only-persons 148,1505,1569
 ```
 
-这 3 位作家约 460 个请求，抓取约 10 分钟。生成的是试做版 `out/aozorabunko_ja_sample_nopic_2026-12.zim`，451 部作品，11.6 MB。检查它，再在本机打开：
+That is about 460 requests, some 10 minutes. The build writes a sample ZIM, `out/aozorabunko_ja_sample_nopic_2026-12.zim`, with 451 works. The first build also downloads the two fonts (about 23 MB) from the google/fonts repository on GitHub into `work/fonts`; `--no-fonts` leaves them out. Check the ZIM, then open it:
 
 ```powershell
 uv run aozora-zim check out/aozorabunko_ja_sample_nopic_2026-12.zim
@@ -46,39 +63,13 @@ uv run aozora-zim check out/aozorabunko_ja_sample_nopic_2026-12.zim
 uv run aozora-zim serve
 ```
 
-浏览器打开 `http://127.0.0.1:8080/`。停止服务用 `uv run aozora-zim serve --stop`。
+The ZIM is then at `http://127.0.0.1:8080/`; `uv run aozora-zim serve --stop` stops the server. kiwix-serve keeps serving the ZIM it opened, even after the file is replaced, so a build restarts it (same port and image) when it serves the directory the build writes to. kiwix-serve lets the browser cache styles and scripts for an hour: press Ctrl+F5 to see a change.
 
-kiwix-serve 会一直开着启动时读到的 ZIM。之后就算 `out/` 里的文件换了或删了，它照样提供旧内容。所以服务运行期间重新构建时，`build` 结束后会自动重启服务，端口不变，刷新浏览器就能看到新版。kiwix-serve 允许浏览器把样式和脚本缓存 1 小时，看不到改动时按 Ctrl+F5 强制刷新。
+Without `--only-persons` the sync takes the whole library. Ctrl+C stops it at any time, and the next run goes on from there.
 
-去掉 `--only-persons` 就是全量。首次全量约 19,000 个请求，按实测的每秒约 0.9 个算，约 6 小时。可以随时按 Ctrl+C 中断，下次运行从断点继续。之后的增量运行通常只需要几个请求。
+### Docker
 
-## 在 GitHub Actions 上运行
-
-仓库里有两个工作流：
-
-- `test`：每次推送和拉取请求时运行全部测试，并用 zimcheck 检查测试构建的小 ZIM。不访问网络。
-- `update`：取回上次的镜像快照，温和地同步，再存回快照。每月 1 日构建 ZIM，检查后发布到 release。
-
-快照存在一个草稿 release 里，只有对仓库有写权限的人看得到，不会过期。受著作权保护的作品文件不进快照。定时运行默认关闭，把仓库变量 `AOZORA_SCHEDULE` 设为 `on` 才会开始。快照的结构、请求量和全部变量见 [docs/publishing.md](docs/publishing.md)。
-
-## 命令
-
-| 命令 | 作用 | 常用选项 |
-|---|---|---|
-| `sync` | 核对索引，抓取新增、变化或缺失的文件 | `--revalidate` 复查比例，`--max-minutes` 时间上限，`--only-persons`，`--cards` 同时抓图书卡片，`--dry-run`，`--fresh` 允许大批下载，`--accept-index` 采用变化过大的索引 |
-| `build` | 从镜像生成 ZIM 和构建报告 | `--publisher` 发布者名，`--date`，`--include-copyrighted`（仅私人使用），`--no-fulltext` |
-| `check` | 用 Docker 里的 zimcheck 检查 ZIM | |
-| `serve` | 用 Docker 里的 kiwix-serve 打开 `out/` 下的 ZIM | `--port`，`--stop` |
-| `snapshot` | `pull`、`push`、`info`：在草稿 release（或本机目录）和 `work/` 之间搬运镜像快照 | `--repo`，`--dir`，`--keep`，`--force` |
-| `publish` | 把 ZIM 发布到 GitHub release，输入没变时跳过 | `--public`，`--force` |
-| `report` | 显示上次同步的摘要、核对结果和警告事件 | |
-| `convert` | 把镜像里的一部作品转成单个 HTML 文件，调试转换用 | `-o` |
-
-所有命令都接受 `--work`，指定镜像和状态库的目录，默认是 `./work`。
-
-## 用 Docker 运行
-
-镜像固定了 Python、uv 和全部依赖的版本，和 CI 的构建结果相同。把项目目录挂到 `/data`，镜像和输出都写在项目目录里：
+The image pins Python, uv and every dependency, so it builds what CI builds. Mount the project directory at `/data`; the mirror and the outputs stay there.
 
 ```powershell
 docker build -t aozora-zim .
@@ -92,38 +83,86 @@ docker run --rm -v "${PWD}:/data" aozora-zim sync
 docker run --rm -v "${PWD}:/data" aozora-zim build
 ```
 
-## 目录
+### GitHub Actions
 
-| 路径 | 内容 |
+- `test` runs on every push and pull request: all tests, and zimcheck on a small ZIM built by a test. No network.
+- `update` fetches the last mirror snapshot, syncs, and stores the snapshot again. On the 1st of each month it also builds the ZIM, checks it and publishes it as a release.
+
+The snapshot lives in a draft release, which only users with write access can see. Files of works still under copyright stay out of it. Scheduled runs start only when the repository variable `AOZORA_SCHEDULE` is `on`. [docs/publishing.md](docs/publishing.md) has the layout of the snapshot and every variable.
+
+## Commands
+
+| Command | What it does | Common options |
+|---|---|---|
+| `sync` | Check the indexes; fetch new, changed or missing files | `--revalidate`, `--max-minutes`, `--only-persons`, `--cards`, `--dry-run`, `--fresh`, `--accept-index` |
+| `build` | Build the ZIM and its report from the mirror | `--publisher`, `--date`, `--no-fonts`, `--no-fulltext`, `--include-copyrighted` (private use only) |
+| `check` | Check a ZIM with zimcheck in Docker | |
+| `serve` | Serve the ZIMs in `out/` with kiwix-serve in Docker | `--port`, `--stop` |
+| `snapshot` | `pull`, `push`, `info`: move the mirror snapshot between a draft release (or a directory) and `work/` | `--repo`, `--dir`, `--keep`, `--force` |
+| `publish` | Publish the ZIM as a GitHub release, unless its inputs are those of the last one | `--public`, `--force` |
+| `report` | Show the summary, checks and warnings of the last sync | |
+| `convert` | Convert one work of the mirror to an HTML file, to debug the conversion | `-o` |
+
+Every command takes `--work`, the directory of the mirror and the state database (default `./work`). `aozora-zim <command> --help` lists all options.
+
+## Layout
+
+| Path | Contents |
 |---|---|
-| `src/aozora_zim/fetcher.py` | 限速 HTTP 客户端：单连接、条件请求、退避 |
-| `src/aozora_zim/ziprange.py` | 用 Range 请求只读取远程 zip 里的 `.txt` |
-| `src/aozora_zim/sync.py` | 增量同步和各信号的交叉核对 |
-| `src/aozora_zim/catalog.py` | CSV 索引、新着、首页、作家页、图书卡片的解析 |
-| `src/aozora_zim/convert.py`、`aozoratext.py`、`gaiji.py` | 正文转换：编码、外字、插图、链接 |
-| `src/aozora_zim/data/gaiji_descriptions.json` | 外字说明到字的对照表，由《外字注記辞書》生成 |
-| `src/aozora_zim/pages.py`、`build.py` | 页面生成和 ZIM 打包 |
-| `src/aozora_zim/snapshot.py`、`github.py`、`publish.py` | 镜像快照、GitHub release 的读写、ZIM 发布 |
-| `.github/workflows/` | `test` 和 `update` 两个工作流 |
-| `scripts/zimdiff.py` | 逐个条目比较两个 ZIM，检查构建是否可重复 |
-| `scripts/make_gaiji_table.py` | 从 aozora-proof 的辞书索引生成外字对照表 |
-| `work/mirror/` | 抓到的原始文件，按“主机名/路径”存放（不进仓库） |
-| `work/state.sqlite` | 校验头、哈希、每部作品的指纹、核对事件（不进仓库） |
-| `out/` | ZIM 和对应的 `.report.json`（不进仓库） |
+| `src/aozora_zim/fetcher.py` | Rate-limited HTTP client: one connection, conditional requests, backoff |
+| `src/aozora_zim/ziprange.py` | Reads only the `.txt` of a remote zip, with Range requests |
+| `src/aozora_zim/sync.py` | Incremental sync and its cross-checks |
+| `src/aozora_zim/catalog.py` | Parsers: CSV index, new works, top pages, author pages, book cards |
+| `src/aozora_zim/convert.py`, `aozoratext.py`, `gaiji.py` | Conversion of the text: encodings, gaiji, illustrations, links |
+| `src/aozora_zim/data/gaiji_descriptions.json` | Gaiji descriptions to characters, made from the 外字注記辞書 |
+| `src/aozora_zim/pages.py`, `build.py`, `assets/` | Pages, style sheet and script; writing the ZIM |
+| `src/aozora_zim/fonts.py` | Downloads the fonts and cuts them down to the characters used |
+| `src/aozora_zim/legalcode.py`, `data/legalcode/` | The Creative Commons licence texts, in plain markup |
+| `src/aozora_zim/snapshot.py`, `github.py`, `publish.py` | Mirror snapshots, GitHub releases, publishing |
+| `.github/workflows/` | The `test` and `update` workflows |
+| `scripts/zimdiff.py` | Compares two ZIMs entry by entry, to check that builds are reproducible |
+| `scripts/make_gaiji_table.py` | Makes the gaiji table from the dictionary index of aozora-proof |
+| `scripts/fetch_legalcode.py` | Fetches the licence texts from creativecommons.org and checks that no word changed |
+| `work/mirror/` | The fetched files, by host and path (not in the repository) |
+| `work/state.sqlite` | Validators, hashes, a fingerprint of each work, check events (not in the repository) |
+| `out/` | The ZIMs and their `.report.json` (not in the repository) |
 
-## 文档
+## Documentation
 
-- [增量更新判断](docs/incremental.md)：用了哪些信号，它们怎样互相印证，以及抓取的礼貌规则。
-- [文件取舍与转换](docs/selection.md)：收什么、不收什么，编码和外字怎么处理。
-- [阅读页](docs/reading.md)：版面、配色、按许可着色、读屏和朗读，以及离线使用的考虑。
-- [可重复构建与发布](docs/publishing.md)：固定的版本、CI 上的增量运行、怎样把 ZIM 交给社区。
+The design notes are in Chinese, the maintainer's language.
 
-## 许可
+- [docs/incremental.md](docs/incremental.md): the signals that tell what changed, how they check one another, and the crawling rules.
+- [docs/selection.md](docs/selection.md): what goes in and what stays out; encodings and gaiji.
+- [docs/reading.md](docs/reading.md): the reading page: layout, settings menu, colours by licence, fonts, screen readers, offline use, licence texts, long works.
+- [docs/publishing.md](docs/publishing.md): pinned versions, incremental runs on CI, handing the ZIM to the Kiwix community.
 
-本仓库的代码以 [MIT 许可证](LICENSE)公开。ZIM 里的样式表和脚本来自本程序，所以每个 ZIM 的“この ZIM について”页都附有许可证全文。
+## Licences
 
-外字对照表由青空文库的《外字注記辞書》生成，原本允许自由使用、加工和再分发。出处和条件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+The code is under the [MIT License](LICENSE). Each ZIM holds a style sheet and a script from it, so its about page carries the licence text.
 
-ZIM 里的作品是著作权已消灭的作品，以及文件末尾写明 CC BY、CC BY-SA 或 CC0 的作品。图书卡片和作家作品一览等书目数据由青空文库以 CC BY 4.0 提供，出处为青空文库。
+- The gaiji table is made from the 外字注記辞書 of Aozora Bunko, which is free to use, change and share. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The fonts in the ZIM, Noto Serif JP and Noto Sans JP, are under the SIL Open Font License 1.1. The ZIM carries the licence; see also THIRD_PARTY_NOTICES.md.
+- The Creative Commons licence texts in `src/aozora_zim/data/legalcode/` come from creativecommons.org, which dedicates its legal code to the public domain under CC0. Only the markup was changed. See THIRD_PARTY_NOTICES.md.
+- The works in the ZIM are out of copyright, or under CC BY, CC BY-SA or CC0 as their colophon states. The catalog data (book cards, lists of works) comes from Aozora Bunko under CC BY 4.0.
+- `tests/fixtures/` holds files from Aozora Bunko: the XHTML file of 〔雨ニモマケズ〕 by Miyazawa Kenji (public domain); the CSV row of that work, a book card, an author page and the page of new works (catalog data, CC BY 4.0); and excerpts of the two top pages.
 
-`tests/fixtures/` 里的文件取自青空文库：宫泽贤治〔雨ニモマケズ〕的 XHTML 文件（公有领域），CSV 索引中这部作品的一行、一张图书卡片、一个作家页、新着页（书目数据，CC BY 4.0），以及两个馆首页的节选。
+## 日本語
+
+aozora-zim は、青空文庫の作品をオフライン閲覧ソフト [Kiwix](https://kiwix.org/) で読める ZIM ファイルにまとめる、非公式のツールです。青空文庫とは関係がなく、承認も受けていません。
+
+公式の GitHub リポジトリからデータを取得できなくなったため、ウェブサイトから直接ファイルを取得しています。サーバーに負担をかけないよう、次のようにしています。
+
+- 接続は 1 本だけで、リクエストの開始間隔は 1 秒以上あけます。応答が遅いときは、その分だけ間隔を広げます。
+- 前に取得したファイルには条件付きリクエストを使い、変更がなければ本文を受け取りません。
+- robots.txt に従います。
+- テキスト版しかない作品の zip は、Range リクエストでテキストの部分だけを取得します。
+- User-Agent は `aozora-zim/バージョン` で始まり、運用者の連絡先（GitHub Actions ではこのリポジトリの URL）を含みます。
+- 初回の全件取得は約 19,000 リクエスト、約 6 時間です。定期実行を有効にした場合は 1 日 1 回、日本時間の午前 3 時 23 分に動きます。索引を確かめて新しいものと変わったものを取得し、あわせて既知のファイルの 1% を条件付きリクエストで確かめます。更新のない日は約 180 リクエスト、3～4 分で終わります。
+
+公開する ZIM には、著作権の切れた作品と、奥付で CC BY などの自由な利用を認めている作品だけを収録します。図書カードなどの書誌データは、CC BY 4.0 に従って出典を示しています。
+
+アクセスの方法や頻度に問題がありましたら、[GitHub の Issues](https://github.com/sgqy/aozora-zim/issues) でお知らせください。
+
+## 中文
+
+设计说明用中文写，放在 [docs/](docs/) 下。每篇讲什么，见上文 Documentation 一节。

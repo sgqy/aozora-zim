@@ -131,7 +131,7 @@ def test_a_broken_index_is_not_stored_and_stops_the_run(tmp_path):
     site.files[CSV] = b"<html>maintenance</html>"
     site.files[work_path(1)] = work_page(1, "改訂")
     summary = run(tmp_path, site, revalidate=1.0)
-    assert "读不到旧馆的索引" in summary["stopped"]
+    assert "cannot read the index of the old site" in summary["stopped"]
     assert mirrored(tmp_path, CSV) == good and site.asked() == []
 
 
@@ -142,7 +142,7 @@ def test_an_index_that_changed_too_much_waits_for_a_person(tmp_path, monkeypatch
     good = mirrored(tmp_path, CSV)
     site.files[CSV] = index_zip([1, 2])  # works 3 and 4 gone at once
     summary = run(tmp_path, site)
-    assert "撤下 2 部（上限 1）" in summary["stopped"] and summary["requests"] == 4
+    assert "2 withdrawn (limit 1)" in summary["stopped"] and summary["requests"] == 4
     assert mirrored(tmp_path, CSV) == good
     st = State(tmp_path / "state.sqlite")
     assert {r["status"] for r in st.works().values()} == {"active"}

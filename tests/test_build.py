@@ -11,6 +11,7 @@ from pathlib import Path
 from libzim.reader import Archive
 from libzim.suggestion import SuggestionSearcher
 
+from aozora_zim import fonts
 from aozora_zim.build import BuildOptions, build
 from aozora_zim.config import CSV_PATH, OLD_BASE
 from aozora_zim.mirror import Mirror
@@ -58,9 +59,10 @@ def make_mirror(root: Path) -> None:
     mirror.write(TEXT_URL, textzip.getvalue())
 
 
-def test_build_writes_a_readable_zim(tmp_path):
+def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
     work = tmp_path / "work"
     make_mirror(work)
+    monkeypatch.setattr(fonts, "fetch", lambda cache: {s.role: tiny_font for s in fonts.SOURCES})
     report = build(BuildOptions(work_dir=work, out_dir=tmp_path / "out", workers=1, date="2026-12-12"))
 
     assert report["failures"] == []
@@ -80,6 +82,15 @@ def test_build_writes_a_readable_zim(tmp_path):
     assert "［＃" not in story
     titles = SuggestionSearcher(zim).suggest("てすと")
     assert "book/99999" in list(titles.get_results(0, 10))
+
+    css = bytes(zim.get_entry_by_path("_/style.css").get_item().content).decode("utf-8")
+    assert css.index('url("fonts/serif.woff2")') < css.index("--serif:")
+    for role in ("serif", "sans"):
+        item = zim.get_entry_by_path(f"_/fonts/{role}.woff2").get_item()
+        assert item.mimetype == "font/woff2" and bytes(item.content)[:4] == b"wOF2"
+    assert "SIL OPEN FONT LICENSE" in bytes(zim.get_entry_by_path("_/fonts/OFL.txt").get_item().content).decode()
+    legal = bytes(zim.get_entry_by_path("license/by-4.0").get_item().content).decode("utf-8")
+    assert "表示 4.0 国際" in legal and "Attribution 4.0 International" in legal
 
     keep = os.environ.get("AOZORA_ZIM_TEST_OUT")  # the CI runs zimcheck on this file
     if keep:

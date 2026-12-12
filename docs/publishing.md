@@ -152,7 +152,7 @@ uv run aozora-zim sync --only-persons 148,1505,1569
 uv run aozora-zim build --only-persons 148,1505,1569
 ```
 
-结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），11.6 MB，构建用时约 6 秒，zimcheck 3.8.0 通过。全集约 17,600 部。按样本的压缩比粗估，全集 ZIM 在 300～500 MB 之间，以实际构建为准。
+结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），13.4 MB，其中内嵌字体 1.8 MB。构建用时约 6 秒。第一次构建或用到的字有变化时，裁剪字体另需约 20 秒，第一次还要下载 23 MB 的原字体。zimcheck 3.8.0 通过。全集约 17,600 部。按样本的压缩比粗估，全集 ZIM 在 300～500 MB 之间，以实际构建为准。
 
 ## ZIM 的名字和元数据
 
@@ -167,17 +167,17 @@ uv run aozora-zim build --only-persons 148,1505,1569
 | `Publisher` | `--publisher` 的值，默认 `aozora-zim`。公开发布时改成你自己的公开名号 |
 | `Flavour` | `nopic`；加 `--include-copyrighted` 时为 `nopic-private` |
 | `Tags` | `_category:other;_pictures:no;_videos:no;_details:yes;_ftindex:yes;…` |
-| `License` | 作品为公有领域，或文件末尾写明的 CC BY 等许可（列出实际出现的许可名）；书目数据为 CC BY 4.0（青空文库） |
+| `License` | 作品为公有领域，或文件末尾写明的 CC BY 等许可（列出实际出现的许可名）；书目数据为 CC BY 4.0（青空文库）；内嵌字体为 SIL OFL 1.1（加 `--no-fonts` 时没有这一项）；页面和脚本为 MIT |
 | `Illustration_48x48@1`、`@2` | 程序画的蓝天、白云和书的图标，不用青空文库的标志 |
 
-`Title` 和 `Description` 分别在 30 和 80 个字以内，符合 openZIM 的建议。ZIM 里的样式表和脚本来自本程序，所以“この ZIM について”页附有本程序的 MIT 许可证全文。
+`Title` 和 `Description` 分别在 30 和 80 个字以内，符合 openZIM 的建议。ZIM 里的样式表和脚本来自本程序，所以“この ZIM について”页附有本程序的 MIT 许可证全文。内嵌字体的 OFL 全文也附在这一页，并另存为 `_/fonts/OFL.txt`。
 
 ## 发布前检查
 
 - zimcheck 通过。CI 每次构建后都会检查，不通过就不发布。
 - 默认构建，没有加 `--include-copyrighted`。构建报告里 `counts.copyrighted_included` 不存在或为 0，`licenses` 里只有 CC BY、CC BY-SA、CC0 一类的许可。
 - `Publisher` 已改成你的公开名号。
-- 首页、“この ZIM について”页和每部作品末尾的“この版について”写明了来源和非官方身份。青空文库的处理规准写明，用“青空文庫”的名字表示出处，不代表青空文库参与或认可。
+- 首页、“この ZIM について”页和每一页的页脚写明了来源和非官方身份。青空文库的处理规准写明，用“青空文庫”的名字表示出处，不代表青空文库参与或认可。
 - 构建报告里的 `failures` 为空，`parts_dropped` 为 0，`decode_errors` 和 `gaiji_unmapped` 的数量看过，没有异常增多。
 
 ## 发布途径

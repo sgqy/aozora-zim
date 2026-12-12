@@ -15,6 +15,7 @@ from aozora_zim.pages import (
     conversion_note,
     external_book_page,
     index_page,
+    legal_page,
     rights_note,
     work_item,
 )
@@ -78,7 +79,7 @@ def test_terms_of_a_work_show_on_top_and_in_colour():
     cat = make_catalog(free, cc0, by, sa, private, nc)
     site = Site(cat, {w.id: w for w in cat.works.values()}, {}, dict(cat.persons),
                 licenses={cc0.id: ("cc0", "CC0 1.0"), by.id: ("by", "CC BY 2.1 JP"), sa.id: ("by-sa", "CC BY-SA 4.0")},
-                restricted={private.id: "", nc.id: "CC BY-NC 4.0"})
+                restricted={private.id: "", nc.id: "CC BY-NC 4.0"}, legal={"CC BY 2.1 JP": "license/by-2.1-jp"})
 
     def page(w, **kw):
         return book_page(site, w, "xhtml", _converted(w, **kw))
@@ -93,7 +94,9 @@ def test_terms_of_a_work_show_on_top_and_in_colour():
     # right under the title and above the table of contents: no need to scroll to the colophon
     note = '<p class="rights" role="note"><strong>CC BY 2.1 JP</strong>'
     assert shown.index('class="metadata"') < shown.index(note) < shown.index('class="toc"')
-    assert 'href="#az-colophon"' in shown and 'href="../about#rights"' in shown
+    # the licence itself is in the ZIM, and the colophon of the work says the same in its own words
+    assert '（<a href="../license/by-2.1-jp">ライセンスの全文</a>・<a href="#az-colophon">底本情報の注記</a>）' in shown
+    assert "ライセンスの全文" not in page(sa)  # no text of that licence in this ZIM
     assert '<span class="rights-badge">CC BY</span>' in shown
     assert "同じライセンスで公開" in page(sa) and "同じライセンスで公開" not in shown
     assert "<strong>著作権あり</strong>" in page(private) and "私的使用" in page(private)
@@ -138,8 +141,8 @@ def test_our_own_text_is_in_plain_form():
     pv = replace(make_work(3), copyrighted=True)
     cat = make_catalog(w, ext, pv)
     site = Site(cat, {w.id: w, pv.id: pv}, {ext.id: ext}, dict(cat.persons), build_date="2026-12-12",
-                about={"counts": {"included": 1, "copyrighted_included": 1}, "checks": [("ZIM 作成日", "2026-12-12")]},
-                licenses={w.id: ("by", "CC BY 4.0")}, restricted={pv.id: ""})
+                about={"counts": {"included": 1, "copyrighted_included": 1}, "snapshot": "2026-12-10"},
+                licenses={w.id: ("by", "CC BY 4.0")}, restricted={pv.id: ""}, fonts=["Noto Serif JP"])
     conv = Converted(
         title=w.title, head_html="", toc=[], body_html="", colophon_html="", notes_html="",
         encoding="cp932", legacy=False, colophon_dates=[],
@@ -156,17 +159,19 @@ def test_our_own_text_is_in_plain_form():
     texts = {
         "index": index_page(site),
         "about": about_page(site),
-        "note (xhtml)": conversion_note(w, "xhtml", conv, "CC BY 4.0"),
-        "note (text)": conversion_note(w, "textzip", conv),
+        "note (xhtml)": conversion_note(w, "xhtml"),
+        "note (text)": conversion_note(w, "textzip"),
         "external": external_book_page(site, ext),
         "rights (cc by)": rights_note(site, w),
         "rights (private)": rights_note(site, pv),
         "card (private)": book_page(site, pv, "xhtml", conv),
         "failed": external_book_page(site, ext, failed=True),
         "metadata": meta["LongDescription"],
+        # the page of a licence, without the licence itself
+        "licence": re.sub(r'<section class="legalcode".*?</section>', "", legal_page(site, "CC BY 4.0"), flags=re.S),
     }
     for name, text in texts.items():
-        text = re.sub(r"<pre class=\"license\">.*?</pre>", "", text, flags=re.S)  # the MIT License itself
+        text = re.sub(r"<pre class=\"license\">.*?</pre>", "", text, flags=re.S)  # the licences themselves
         assert not POLITE.findall(text), (name, POLITE.findall(text))
 
 
@@ -176,17 +181,23 @@ def test_fonts_stay_japanese():
     # system-ui and the like follow the system language and can pick a Chinese font.
     for name in ("system-ui", "-apple-system", "BlinkMacSystemFont", "ui-serif", "ui-sans-serif", "Segoe UI", "Roboto"):
         assert name not in css, name
-    stacks = dict(re.findall(r"--(serif|sans):\s*([^;]+);", css))
-    assert set(stacks) == {"serif", "sans"}
+    stacks = dict(re.findall(r"--(serif|sans|text-sans):\s*([^;]+);", css))
+    assert set(stacks) == {"serif", "sans", "text-sans"}
     assert stacks["serif"].split(",")[-1].strip() == "serif"
-    assert stacks["sans"].split(",")[-1].strip() == "sans-serif"
+    assert stacks["sans"].split(",")[-1].strip() == stacks["text-sans"].split(",")[-1].strip() == "sans-serif"
+    # The embedded fonts come last before the generic family, and only for the reading text: a system
+    # with Japanese fonts of its own keeps them, and a page without reading text loads no font file.
+    assert [f.strip() for f in stacks["serif"].split(",")[-2:]] == ['"AZ Serif"', "serif"]
+    assert [f.strip() for f in stacks["text-sans"].split(",")[-2:]] == ['"AZ Sans"', "sans-serif"]
+    assert stacks["text-sans"].replace(', "AZ Sans"', "") == stacks["sans"] and "AZ " not in stacks["sans"].replace("AZ Yu", "")
     for stack in stacks.values():
         for family in (f.strip().strip('"') for f in stack.split(",")[:-1]):
             assert not re.search(r"\b(SC|TC|HK|CN|TW|KR)\b|YaHei|JhengHei|Sim(Sun|Hei)|PingFang|Heiti|Songti|Kaiti", family), family
             if family.startswith(("Noto", "Source Han")):
                 assert family.endswith("JP"), family
     families = re.findall(r"font-family:\s*([^;}]+)", css)
-    assert families and all(f.strip() in ('var(--serif)', 'var(--sans)', '"AZ Yu Gothic"') for f in families), families
+    assert families and all(f.strip() in ('var(--serif)', 'var(--sans)', 'var(--text-sans)', '"AZ Yu Gothic"')
+                            for f in families), families
 
 
 def _rgba(value: str) -> tuple[tuple[float, ...], float]:
@@ -220,7 +231,7 @@ def _palettes() -> dict[str, dict[str, str]]:
     for name, selector in blocks.items():
         body = re.search(re.escape(selector) + r"\s*\{([^{}]*)\}", css)[1]  # the first one: :root comes first
         found[name] = {k: v.strip() for k, v in re.findall(r"(--[\w-]+):\s*([^;]+);", body)
-                       if k not in ("--serif", "--sans", "--tint")}
+                       if k not in ("--serif", "--sans", "--text-sans", "--tint")}
     return found
 
 

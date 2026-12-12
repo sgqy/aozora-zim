@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from libzim.writer import Creator, Hint, IndexData, Item, StringProvider
 
-from . import __version__, pages
+from . import __version__, fonts, legalcode, pages
 from .aozoratext import convert_text_zip, work_license
 from .catalog import (
     FREE_LICENSES,
@@ -57,6 +57,7 @@ class BuildOptions:
     date: str | None = None
     workers: int = max(1, (os.cpu_count() or 2) - 1)
     output: Path | None = None
+    fonts: bool = True  # embed the reading fonts (fonts.py)
 
 
 # --------------------------------------------------------------------------
@@ -111,7 +112,7 @@ class Page(Item):
         return StringProvider(self.content)
 
     def get_hints(self) -> dict:
-        return {Hint.FRONT_ARTICLE: self.front, Hint.COMPRESS: not self.mimetype.startswith("image/")}
+        return {Hint.FRONT_ARTICLE: self.front, Hint.COMPRESS: not self.mimetype.startswith(("image/", "font/"))}
 
     def get_indexdata(self) -> IndexData | None:
         if self.index_text is None:
@@ -186,8 +187,9 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     mirror = Mirror(opts.work_dir / "mirror")
     state = State(opts.work_dir / "state.sqlite")
     catalog, merge_info = load_mirrored_catalog(mirror)
-    checks = state.get_meta("checks", [])
     state.close()
+    # the fonts first: a download that fails stops the build before the long part
+    font_files = fonts.fetch(opts.work_dir / "fonts") if opts.fonts else {}
 
     # 1. select ------------------------------------------------------------------
     counts: Counter[str] = Counter()
@@ -242,11 +244,14 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     build_date = opts.date or dt.date.today().isoformat()
     about = {
         "counts": {**counts, "included": len(included)},
-        "checks": [*checks, ("ZIM 作成日", build_date)],
-        "snapshot": f"{catalog.snapshot_date()} 公開分まで",
+        "snapshot": catalog.snapshot_date(),
     }
     site = pages.Site(catalog, included, external, persons, person_extras, card_extras, build_date, about,
-                      licenses=licenses, restricted=restricted)
+                      licenses=licenses, restricted=restricted,
+                      fonts=[s.name for s in fonts.SOURCES] if opts.fonts else [],
+                      legal=legalcode.pages_for({label for _, label in licenses.values()}
+                                                | {label for label in restricted.values() if label}
+                                                | {legalcode.CATALOG_LICENSE}))
 
     month = build_date[:7]
     if opts.name is None:
@@ -256,8 +261,8 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         out = opts.out_dir / opts.output if opts.output.parent == Path(".") else opts.output
     out.parent.mkdir(parents=True, exist_ok=True)
     _remove_outputs(out)
-    print(f"收录 {len(included)} 部（其中以自由许可公开的著作权作品 {len(licenses)} 部），"
-          f"外部 {len(external)} 部，作家 {len(persons)} 人 → {out}", file=sys.stderr)
+    print(f"{len(included)} works ({len(licenses)} of them under a free license), "
+          f"{len(external)} external, {len(persons)} authors -> {out}", file=sys.stderr)
 
     # 2. write -------------------------------------------------------------------
     stats: Counter[str] = Counter()
@@ -272,7 +277,8 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     }
     try:
         with _native_stdout_to_stderr():
-            _write(out, opts, site, jobs, worker_ctx, build_date, stats, failures, colophon_mismatch)
+            font_sizes = _write(out, opts, site, jobs, worker_ctx, build_date, stats, failures, colophon_mismatch,
+                                font_files)
     except BaseException:
         _remove_outputs(out)  # libzim finishes the file even when the build fails: do not leave half a ZIM
         raise
@@ -290,6 +296,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
                    "person_pages_with_bio": len(person_extras), "card_pages": len(card_extras)},
         "licenses": dict(Counter(label for _, label in licenses.values())),
         "conversion": dict(stats),
+        "fonts": font_sizes,
         "failures": failures,
         "colophon_date_mismatch": colophon_mismatch,
         "merge": {k: len(v) for k, v in merge_info.items()},
@@ -330,21 +337,28 @@ def _remove_outputs(out: Path, keep_zim: bool = False) -> None:
             elif path.exists():
                 path.unlink()
         except OSError as exc:
-            print(f"  无法删除 {path}：{exc}", file=sys.stderr)
+            print(f"  cannot remove {path}: {exc}", file=sys.stderr)
 
 
 def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int, str, str, str]],
            worker_ctx: dict[str, Any], build_date: str, stats: Counter[str], failures: list[tuple[int, str]],
-           colophon_mismatch: list[int]) -> None:
+           colophon_mismatch: list[int], font_files: dict[str, Path]) -> dict[str, int]:
+    """Write the ZIM. Returns the size of each embedded font."""
     catalog, included, external, persons = site.catalog, site.included, site.external, site.persons
     creator = Creator(str(out)).config_indexing(opts.fulltext, "jpn").config_nbworkers(max(2, opts.workers))
+    used: set[str] = set()  # every character of every page, for the fonts
+
+    def add_page(item: Page) -> None:
+        used.update(item.content.decode("utf-8"))
+        c.add_item(item)
+
     with creator as c:
         c.set_mainpath("index")
         c.add_illustration(illustration(48), 48)  # Illustration_48x48@1, required by openZIM
         c.add_illustration(illustration(96), 48, 48, 2.0)  # Illustration_48x48@2 for high-density screens
         _metadata(c, opts, build_date, len(included), site.licenses)
-        c.add_item(Page("_/style.css", "style", _asset("style.css"), "text/css"))
-        c.add_item(Page("_/reader.js", "reader", _asset("reader.js"), "application/javascript"))
+        reader_js = _asset("reader.js")
+        c.add_item(Page("_/reader.js", "reader", reader_js, "application/javascript"))
         c.add_item(Page("_/icon.png", "icon", illustration(48), "image/png"))
 
         done = 0
@@ -359,9 +373,9 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int
                 done += 1
                 if conv is None:
                     failures.append((wid, error or "?"))
-                    print(f"  转换失败：{wid} {error}", file=sys.stderr)
-                    c.add_item(Page(f"book/{wid}", site.page_title(w),
-                                    pages.external_book_page(site, w, failed=True)))
+                    print(f"  conversion failed: {wid} {error}", file=sys.stderr)
+                    add_page(Page(f"book/{wid}", site.page_title(w),
+                                  pages.external_book_page(site, w, failed=True)))
                     continue
                 stats.update(conv.stats)
                 stats["legacy_html"] += conv.legacy
@@ -370,28 +384,43 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int
                     colophon_mismatch.append(wid)
                 html_page = pages.book_page(site, w, kinds[wid], conv)
                 title = site.page_title(w)
-                c.add_item(Page(f"book/{wid}", title, html_page, front=True,
-                                index_text=f"{w.full_title}\n{site.byline(w)}\n{conv.plain}"))
+                add_page(Page(f"book/{wid}", title, html_page, front=True,
+                              index_text=f"{w.full_title}\n{site.byline(w)}\n{conv.plain}"))
                 if done % 500 == 0:
                     rate = done / (time.monotonic() - t0)
-                    print(f"  已转换 {done}/{len(jobs)}（{rate:.0f} 部/秒）", file=sys.stderr)
+                    print(f"  converted {done}/{len(jobs)} ({rate:.0f}/s)", file=sys.stderr)
         for w in external.values():
-            c.add_item(Page(f"book/{w.id}", site.page_title(w), pages.external_book_page(site, w), front=True))
+            add_page(Page(f"book/{w.id}", site.page_title(w), pages.external_book_page(site, w), front=True))
         for p in persons.values():
             if site.by_person.get(p.id):
                 bio = site.person_extras.get(p.id, {}).get("fields", {}).get("人物について", {}).get("text", "")
-                c.add_item(Page(f"person/{p.id}", p.compact_name, pages.person_page(site, p), front=True,
-                                index_text=f"{p.compact_name}\n{p.yomi}\n{bio}"))
+                add_page(Page(f"person/{p.id}", p.compact_name, pages.person_page(site, p), front=True,
+                              index_text=f"{p.compact_name}\n{p.yomi}\n{bio}"))
         for path, title, html_page in pages.author_row_pages(site):
-            c.add_item(Page(path, title, html_page))
+            add_page(Page(path, title, html_page))
         for path, title, html_page in pages.title_letter_pages(site):
-            c.add_item(Page(path, title, html_page))
-        c.add_item(Page("new", "新着作品", pages.new_page(site)))
+            add_page(Page(path, title, html_page))
+        add_page(Page("new", "新着作品", pages.new_page(site)))
         site.about["counts"]["included"] = len(included) - len(failures)
         site.about["counts"]["failed"] = len(failures)
-        c.add_item(Page("about", "この ZIM について", pages.about_page(site)))
-        c.add_item(Page("index", "青空文庫", pages.index_page(site)))
-        print("正在写出 ZIM（压缩并建全文索引）……", file=sys.stderr)
+        add_page(Page("about", "この ZIM について", pages.about_page(site)))
+        for label, path in site.legal.items():
+            add_page(Page(path, f"{label} の全文", pages.legal_page(site, label)))
+        add_page(Page("index", "青空文庫", pages.index_page(site)))
+        style = _asset("style.css")
+        sizes: dict[str, int] = {}
+        if font_files:
+            print("Cutting the fonts down to the characters of the pages...", file=sys.stderr)
+            used.update(ch for ch in (reader_js + style).decode("utf-8") if ord(ch) > 0x7F)
+            used.update(chr(i) for i in range(0x20, 0x7F))
+            for role, data in fonts.subsets(font_files, used - {"\n", "\r", "\t"}, opts.work_dir / "fonts").items():
+                c.add_item(Page(f"_/fonts/{role}.woff2", role, data, "font/woff2"))
+                sizes[role] = len(data)
+            c.add_item(Page("_/fonts/OFL.txt", "SIL Open Font License", fonts.license_text(), "text/plain"))
+            style = fonts.font_face_css().encode("utf-8") + style
+        c.add_item(Page("_/style.css", "style", style, "text/css"))
+        print("Writing the ZIM (compression and full-text index)...", file=sys.stderr)
+    return sizes
 
 
 def _manifest(mirror: Mirror, jobs: list[tuple[int, str, str, str]]) -> dict[str, Any]:
@@ -418,8 +447,7 @@ def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[
         "Description": "青空文庫の作品をテキストのみで収録した非公式のオフライン版",
         "LongDescription": (
             f"インターネットの電子図書館「青空文庫」で公開されている作品のうち {n:,} 作品を、"
-            "Kiwix で読めるように一冊ずつ HTML にまとめた非公式の ZIM である。"
-            "XHTML 版を UTF-8 に変換し、JIS X 0213 の外字画像を文字に置き換え、図版とバイナリ形式は省略した。"
+            "オフラインで読めるようにまとめた非公式の ZIM である。図版は収録していない。"
             "作家別・作品別（五十音）・新着の索引、図書カード、全文検索、縦書き表示がある。"
             + flavour_note
             + "書誌データは青空文庫による CC BY 4.0。青空文庫の公式配布物ではない。"
@@ -432,7 +460,9 @@ def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[
                 + ";literature;japanese;public_domain",
         "Flavour": opts.flavour,
         "Source": "https://www.aozora.gr.jp/",
-        "License": f"Works: {works_license}. Catalog data: CC BY 4.0 (Aozora Bunko).",
+        "License": f"Works: {works_license}. Catalog data: CC BY 4.0 (Aozora Bunko). "
+                   + ("Fonts: Noto Serif JP, Noto Sans JP, SIL Open Font License 1.1. " if opts.fonts else "")
+                   + "Pages and scripts: aozora-zim, MIT License.",
         "Scraper": f"aozora-zim {__version__}",
     }
     for key, value in meta.items():
