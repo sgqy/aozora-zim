@@ -534,6 +534,7 @@ class Syncer:
                 summary["compacted"] = compacted
                 print(f"镜像中 {compacted['files']} 个文本 zip 只保留了文本，"
                       f"腾出 {compacted['bytes_saved'] / 1e6:.1f} MB", file=sys.stderr)
+            print(f"User-Agent: {self.client.user_agent}", file=sys.stderr)
             robots = self.client.robots(OLD_BASE)
             if not robots.can_fetch(self.client.user_agent, OLD_BASE + CSV_PATH):
                 raise SystemExit("robots.txt 不允许抓取，已中止")

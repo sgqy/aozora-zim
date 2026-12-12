@@ -29,7 +29,8 @@ def _parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("sync", help="核对索引，只温和地抓取新增或更新的文件")
     s.add_argument("--interval", type=float, default=1.0, help="两次请求开始之间的最小间隔（秒，默认 1.0）")
-    s.add_argument("--contact", help="附在 User-Agent 里的联系方式（可选，也可用环境变量 AOZORA_ZIM_CONTACT）")
+    s.add_argument("--contact", help="附在 User-Agent 里的联系方式。不给时依次取环境变量 AOZORA_ZIM_CONTACT、"
+                   "GitHub Actions 所在仓库的地址、本机 src/aozora_zim/_local.py 里的 CONTACT")
     s.add_argument("--no-persons", action="store_true", help="不抓作家页（人物介绍）")
     s.add_argument("--cards", action="store_true", help="同时抓图书卡片（作品介绍、备注）")
     s.add_argument("--no-renewal", action="store_true", help="不核对新馆（aozora-renewal.cloud）的索引")

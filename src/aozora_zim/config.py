@@ -28,9 +28,28 @@ DEFAULT_MIN_INTERVAL = 1.0
 LATENCY_FACTOR = 1.0
 
 
+def default_contact() -> str | None:
+    """Who runs the crawl, for the User-Agent, when --contact is not given.
+
+    In order: the environment variable AOZORA_ZIM_CONTACT; in GitHub Actions,
+    the address of the repository the workflow runs in, so a fork names
+    itself; on a local machine, CONTACT in _local.py next to this file, which
+    git ignores. None when there is none.
+    """
+    if value := os.environ.get("AOZORA_ZIM_CONTACT", "").strip():
+        return value
+    if os.environ.get("GITHUB_ACTIONS") == "true" and (repo := os.environ.get("GITHUB_REPOSITORY")):
+        return f"{os.environ.get('GITHUB_SERVER_URL') or 'https://github.com'}/{repo}"
+    try:
+        from ._local import CONTACT
+    except ImportError:
+        return None
+    return str(CONTACT).strip() or None
+
+
 def user_agent(contact: str | None = None) -> str:
-    """Return the crawler User-Agent. A contact is added only when given."""
-    contact = contact or os.environ.get("AOZORA_ZIM_CONTACT")
+    """Return the crawler User-Agent, with a contact if there is one (see default_contact)."""
+    contact = contact or default_contact()
     ua = f"aozora-zim/{__version__} (offline Kiwix ZIM builder; 1 req/s; conditional GET)"
     if contact:
         ua += f" contact: {contact}"

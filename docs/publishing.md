@@ -111,9 +111,10 @@ CI 需要一份快照才能开始。没有快照时，定时运行会直接失�
 | `AOZORA_SCHEDULE` | 设为 `on` 才执行定时运行 | 定时运行全部跳过 |
 | `AOZORA_PERSONS` | 只处理这些人物 ID，逗号分隔 | 处理全部作品 |
 | `AOZORA_REVALIDATE` | 每次复查的比例 | `0.01` |
-| `AOZORA_CONTACT` | 附在 User-Agent 里的联系方式，建议填本仓库的地址，方便网站管理员找到我们 | 不附 |
 | `AOZORA_PUBLISHER` | ZIM 的 `Publisher` 元数据 | `aozora-zim` |
 | `AOZORA_PUBLISH` | 设为 `public` 时直接公开发布 ZIM | 发布成草稿 |
+
+User-Agent 里的联系方式不用设置。CI 里自动用本仓库的地址，取法见 [incremental.md](incremental.md) 的“抓取规则”一节。
 
 例如开启定时运行：
 

@@ -111,8 +111,23 @@ CI 的快照不带受著作权保护的作品文件，状态库里只留它们�
 - 有校验头就发条件请求（`If-None-Match`、`If-Modified-Since`）。没变的文件只返回 304，不传正文。
 - 遇到 429、503 和其他 5xx，按 `Retry-After` 等待；没有这个头就按 5 秒起翻倍退避，最长 300 秒。连续失败 8 次就停止本次运行。
 - 先读 `robots.txt`。目前它只限制了几个搜索引擎，如果以后加上 `Crawl-delay`，会按它放慢。
-- User-Agent 是 `aozora-zim/0.1.0 (offline Kiwix ZIM builder; 1 req/s; conditional GET)`。想留联系方式时用 `--contact`，默认不带任何个人信息。
+- User-Agent 是 `aozora-zim/0.1.0 (offline Kiwix ZIM builder; 1 req/s; conditional GET)`，后面接 `contact:` 和运行者的联系方式。
 - 只抓 ZIM 用得上的文件：XHTML、19 个只有文本版的 zip（只取其中的 `.txt`）、作家页。图书卡片要加 `--cards` 才抓。
+
+联系方式按下面的顺序取，取到一个就停。都没有时，User-Agent 不带联系方式。
+
+1. `--contact` 参数。
+2. 环境变量 `AOZORA_ZIM_CONTACT`。
+3. 在 GitHub Actions 里运行时，所在仓库的地址，由 `GITHUB_SERVER_URL` 和 `GITHUB_REPOSITORY` 拼成。fork 出去的仓库报的是自己的地址。
+4. 本机 `src/aozora_zim/_local.py` 里的 `CONTACT`。
+
+`_local.py` 在 `.gitignore` 和 `.dockerignore` 里，不进仓库，也不进 Docker 镜像。在本机抓取前建好它：
+
+```python
+CONTACT = "https://github.com/OWNER/aozora-zim"
+```
+
+建议写仓库地址。网站管理员从那里就能找到运行者，不必公开个人邮箱。用 Docker 运行时，镜像里没有这个文件，需要时用 `-e AOZORA_ZIM_CONTACT=…` 传入。`sync` 开始时会打印实际使用的 User-Agent。
 
 2026-12-12 用 3 位作家试跑：455 个任务、461 个请求，用时 650 秒。普通 XHTML 每秒约 0.9 个。那次还整包下载了 10 个绘本 zip，约 110 MB，改用 Range 后不再下载。按这个速度，首次全量约 19,000 个请求，需要 6 小时左右。中断后下次从断点继续。
 

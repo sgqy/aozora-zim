@@ -68,3 +68,26 @@ def test_gives_up_and_stops_the_run(monkeypatch):
         c.fetch("https://example.test/a")  # 2 failures: one URL gives up
     with pytest.raises(ServerTrouble):
         c.fetch("https://example.test/b")  # the 3rd failure in a row stops everything
+
+
+def test_user_agent_names_who_runs_the_crawl(monkeypatch):
+    """--contact, then AOZORA_ZIM_CONTACT, then the repository in GitHub Actions, then the ignored _local.py."""
+    import sys
+    import types
+
+    from aozora_zim.config import user_agent
+
+    for name in ("AOZORA_ZIM_CONTACT", "GITHUB_ACTIONS", "GITHUB_SERVER_URL", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(sys.modules, "aozora_zim._local", None)  # no local file
+    assert "contact" not in user_agent()
+    monkeypatch.setitem(sys.modules, "aozora_zim._local", types.SimpleNamespace(CONTACT="https://example.org/local"))
+    assert user_agent().endswith(" contact: https://example.org/local")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "someone/aozora-zim")
+    assert user_agent().endswith(" contact: https://github.com/someone/aozora-zim")
+    monkeypatch.setenv("AOZORA_ZIM_CONTACT", "https://example.org/env")
+    assert user_agent().endswith(" contact: https://example.org/env")
+    assert user_agent("https://example.org/arg").endswith(" contact: https://example.org/arg")
+    assert user_agent().startswith("aozora-zim/") and user_agent().count("contact:") == 1

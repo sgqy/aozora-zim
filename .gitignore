@@ -11,3 +11,5 @@ __pycache__/
 .venv/
 .pytest_cache/
 book-*.html
+# this machine's crawler identity (CONTACT = "..."), see config.default_contact
+/src/aozora_zim/_local.py

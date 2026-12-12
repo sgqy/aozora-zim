@@ -5,3 +5,4 @@ legacy/
 .pytest_cache/
 **/__pycache__/
 *.zim
+src/aozora_zim/_local.py

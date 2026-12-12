@@ -48,7 +48,6 @@ jobs:
     timeout-minutes: 345
     env:
       GH_TOKEN: ${{ github.token }}
-      AOZORA_ZIM_CONTACT: ${{ vars.AOZORA_CONTACT }}
       AOZORA_ZIM_PUBLISHER: ${{ vars.AOZORA_PUBLISHER || 'aozora-zim' }}
       PERSONS: ${{ inputs.persons || vars.AOZORA_PERSONS }}
       REVALIDATE: ${{ inputs.revalidate || vars.AOZORA_REVALIDATE || '0.01' }}
