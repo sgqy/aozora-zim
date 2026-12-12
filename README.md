@@ -13,7 +13,7 @@
 ## ZIM 里有什么
 
 - 每部作品一页正文。有 XHTML 版就用 XHTML 版，没有就把文本版转成 HTML。zip、PDF 和插图都不收。
-- Shift_JIS 转成 UTF-8，外字图片换成对应的字，振假名保留。
+- Shift_JIS 转成 UTF-8，外字图片和带编码的外字注记换成对应的字，振假名保留。
 - 作家、作品五十音和新着三种索引，图书卡片，全文检索。阅读页可以切换竖排、字号和字体。
 - 默认只收著作权已消灭的作品，以及文件末尾写明 CC BY 等自由许可的作品。
 
@@ -101,10 +101,12 @@ docker run --rm -v "${PWD}:/data" aozora-zim build
 | `src/aozora_zim/sync.py` | 增量同步和各信号的交叉核对 |
 | `src/aozora_zim/catalog.py` | CSV 索引、新着、首页、作家页、图书卡片的解析 |
 | `src/aozora_zim/convert.py`、`aozoratext.py`、`gaiji.py` | 正文转换：编码、外字、插图、链接 |
+| `src/aozora_zim/data/gaiji_descriptions.json` | 外字说明到字的对照表，由《外字注記辞書》生成 |
 | `src/aozora_zim/pages.py`、`build.py` | 页面生成和 ZIM 打包 |
 | `src/aozora_zim/snapshot.py`、`github.py`、`publish.py` | 镜像快照、GitHub release 的读写、ZIM 发布 |
 | `.github/workflows/` | `test` 和 `update` 两个工作流 |
 | `scripts/zimdiff.py` | 逐个条目比较两个 ZIM，检查构建是否可重复 |
+| `scripts/make_gaiji_table.py` | 从 aozora-proof 的辞书索引生成外字对照表 |
 | `work/mirror/` | 抓到的原始文件，按“主机名/路径”存放（不进仓库） |
 | `work/state.sqlite` | 校验头、哈希、每部作品的指纹、核对事件（不进仓库） |
 | `out/` | ZIM 和对应的 `.report.json`（不进仓库） |
@@ -118,6 +120,8 @@ docker run --rm -v "${PWD}:/data" aozora-zim build
 ## 许可
 
 本仓库的代码以 [MIT 许可证](LICENSE)公开。ZIM 里的样式表和脚本来自本程序，所以每个 ZIM 的“この ZIM について”页都附有许可证全文。
+
+外字对照表由青空文库的《外字注記辞書》生成，原本允许自由使用、加工和再分发。出处和条件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ZIM 里的作品是著作权已消灭的作品，以及文件末尾写明 CC BY、CC BY-SA 或 CC0 的作品。图书卡片和作家作品一览等书目数据由青空文库以 CC BY 4.0 提供，出处为青空文库。
 

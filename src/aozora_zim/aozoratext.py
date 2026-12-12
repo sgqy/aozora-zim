@@ -12,7 +12,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from html import escape
+from html import escape, unescape
 
 from . import gaiji
 from .catalog import cc_license, colophon_dates
@@ -60,8 +60,12 @@ def _ruby(m: re.Match[str]) -> str:
 def _line(line: str, stats) -> str:
     def gaiji_sub(m: re.Match[str]) -> str:
         char = gaiji.from_note(m[1])
+        counter = "gaiji_notes_mapped"
+        if not char:
+            char = gaiji.from_dictionary(unescape(m[1]))  # the line is escaped already
+            counter = "gaiji_dict_mapped"
         if char:
-            stats["gaiji_mapped"] += 1
+            stats[counter] += 1
             title = m[1].replace('"', "&quot;")
             return f'<span class="gaiji" title="{title}">{char}</span>'
         stats["gaiji_unmapped"] += 1
@@ -202,7 +206,7 @@ def convert_text_zip(data: bytes) -> Converted:
 
 def _plain_line(line: str) -> str:
     """A body line as searchable text: base characters only."""
-    line = _GAIJI_NOTE.sub(lambda m: gaiji.from_note(m[1]) or "※", line)
+    line = _GAIJI_NOTE.sub(lambda m: gaiji.from_note(m[1]) or gaiji.from_dictionary(m[1]) or "※", line)
     line = _RUBY_BAR.sub(lambda m: m[1], line)
     line = _RUBY_KANJI.sub(lambda m: m[1], line)
     return _NOTE.sub("", line)

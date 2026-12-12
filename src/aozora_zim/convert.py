@@ -3,7 +3,9 @@
 What changes:
 - Shift_JIS is decoded the way browsers decode it (WHATWG Shift_JIS = cp932)
   and the result is written as UTF-8;
-- JIS X 0213 gaiji images become the characters themselves;
+- JIS X 0213 gaiji images, and gaiji notes that give a code, become the
+  characters themselves; so do gaiji described only, when the official gaiji
+  dictionary has the very description;
 - illustrations and other images are dropped and leave a short text marker;
 - scripts, the JavaScript table of contents and card link are removed;
   a static table of contents is built from the heading anchors instead;
@@ -146,12 +148,16 @@ def _replace_images(root: etree._Element, stats: Counter) -> None:
         alt = (img.get("alt") or "").strip()
         cls = img.get("class") or ""
         char = gaiji.from_img_src(src)
+        counter = "gaiji_mapped"
         if char is None and ("gaiji" in src or "gaiji" in cls) and alt:
             char = gaiji.from_note(alt)
+            if char is None:
+                char = gaiji.from_dictionary(alt)
+                counter = "gaiji_dict_mapped"
         if char is not None:
             new = lhtml.Element("span", {"class": "gaiji", "title": alt} if alt else {"class": "gaiji"})
             new.text = char
-            stats["gaiji_mapped"] += 1
+            stats[counter] += 1
         elif "gaiji" in src or "gaiji" in cls:
             new = lhtml.Element("span", {"class": "gaiji-missing"})
             new.text = alt or "※"
@@ -164,6 +170,137 @@ def _replace_images(root: etree._Element, stats: Counter) -> None:
         parent = img.getparent()
         if parent is not None:
             parent.replace(img, new)
+
+
+def _replace_gaiji_notes(root: etree._Element, stats: Counter) -> None:
+    """Gaiji written as text: ※ and then <span class="notes">［＃…］</span>.
+
+    Aozora writes a gaiji this way when it has no image for it, which is the
+    case for characters outside JIS X 0213. When the note gives a code (U+…
+    or a JIS X 0213 plane-row-cell), or a description the official gaiji
+    dictionary has, the character replaces the mark and the note, as for
+    images, and the note stays as its title. Other notes stay in the text,
+    marked like the gaiji images that have no character.
+    """
+    for span in list(root.xpath(_NOTES)):
+        note = span.text_content().strip()
+        parent = span.getparent()
+        prev = span.getprevious()
+        before = prev.tail if prev is not None else parent.text if parent is not None else None
+        if not (note.startswith("［＃") and note.endswith("］") and before and before.endswith("※")):
+            continue
+        if prev is not None:
+            prev.tail = before[:-1]
+        else:
+            parent.text = before[:-1]
+        tail, span.tail = span.tail, None
+        body = note[2:-1]
+        char, counter = _note_char(body)
+        if char is not None:
+            new = lhtml.Element("span", {"class": "gaiji", "title": body})
+            new.text = char
+            parent.replace(span, new)
+        else:
+            new = lhtml.Element("span", {"class": "gaiji-missing"})
+            new.text = "※"
+            parent.replace(span, new)
+            new.append(span)
+        stats[counter] += 1
+        new.tail = tail
+
+
+_NOTES = '//span[contains(concat(" ", normalize-space(@class), " "), " notes ")]'
+_MARKED = "「※」は"  # a note that names its ※: ［＃「※」は「車＋兀」、555-4］
+_CONVERTED = {"gaiji", "gaiji-missing", "notes"}
+
+
+def _classes(el: etree._Element) -> set[str]:
+    return set((el.get("class") or "").split()) if isinstance(el.tag, str) else set()
+
+
+def _note_char(body: str) -> tuple[str | None, str]:
+    """The character for the body of a gaiji note, and the counter it goes to."""
+    core = body[len(_MARKED):] if body.startswith(_MARKED) else body
+    char = gaiji.from_note(core)
+    if char is not None:
+        return char, "gaiji_notes_mapped"
+    char = gaiji.from_dictionary(core)
+    return char, "gaiji_dict_mapped" if char is not None else "gaiji_unmapped"
+
+
+def _gaiji_note(el: etree._Element | None) -> str | None:
+    """The body of a note span about a gaiji: it names its ※, or ends with a code
+    or the page and line in the source book. None for other elements."""
+    if el is None or el.tag != "span" or "notes" not in _classes(el):
+        return None
+    note = el.text_content().strip()
+    if not (note.startswith("［＃") and note.endswith("］")):
+        return None
+    body = note[2:-1]
+    return body if body.startswith(_MARKED) or gaiji.description(body) != body.strip() else None
+
+
+def _marks(host: etree._Element) -> list[tuple[etree._Element, str, int]]:
+    """The ※ marks inside host, in order, as (element, "text" or "tail", offset).
+    Readings (rt, rp) and characters converted already are left out."""
+    out = []
+
+    def walk(el: etree._Element) -> None:
+        out.extend((el, "text", i) for i, ch in enumerate(el.text or "") if ch == "※")
+        for child in el:
+            if isinstance(child.tag, str) and child.tag not in ("rt", "rp") and not _classes(child) & _CONVERTED:
+                walk(child)
+            out.extend((child, "tail", i) for i, ch in enumerate(child.tail or "") if ch == "※")
+
+    walk(host)
+    return out
+
+
+def _put(mark: tuple[etree._Element, str, int], new: etree._Element) -> None:
+    el, slot, i = mark
+    text = getattr(el, slot)
+    setattr(el, slot, text[:i] or None)
+    new.tail = text[i + 1:] or None
+    if slot == "text":
+        el.insert(0, new)
+    else:
+        el.addnext(new)
+
+
+def _replace_detached_gaiji_notes(root: etree._Element, stats: Counter) -> None:
+    """Gaiji inside ruby or emphasis, whose notes follow the element.
+
+    <ruby><rb>※雨※風</rb>…</ruby> is followed by one note for each ※, in
+    order: ［＃「にんべん＋孱」、51-3］［＃「にんべん＋愁」、51-3］. A note may
+    also name its mark: ［＃「※」は「車＋兀」、555-4］. Each mark becomes its
+    character, as above. When the marks and the notes do not pair up one to
+    one, nothing changes.
+    """
+    for span in list(root.xpath(_NOTES)):
+        host = span.getprevious()
+        if span.getparent() is None or host is None or host.tail or _classes(host) & _CONVERTED:
+            continue
+        run = []
+        el = span
+        while (body := _gaiji_note(el)) is not None:
+            run.append((el, body))
+            if el.tail:
+                break
+            el = el.getnext()
+        marks = _marks(host) if run and isinstance(host.tag, str) else []
+        if not run or len(marks) != len(run):
+            continue
+        for mark, (note, body) in reversed(list(zip(marks, run))):  # from the end: offsets stay valid
+            char, counter = _note_char(body)
+            if char is not None:
+                new = lhtml.Element("span", {"class": "gaiji", "title": body})
+                new.text = char
+                note.drop_tree()
+            else:
+                new = lhtml.Element("span", {"class": "gaiji-missing"})
+                new.text = "※"
+            _put(mark, new)
+            stats[counter] += 1
 
 
 def _rewrite_links(root: etree._Element, page_url: str, resolve: LinkResolver, stats: Counter) -> None:
@@ -216,6 +353,8 @@ def convert_work_html(raw: bytes, page_url: str, resolve: LinkResolver) -> Conve
         el.drop_tree()
     etree.strip_tags(doc, etree.Comment)  # e.g. <!--R--> in old files: no text, nothing for the reader
     _replace_images(doc, stats)
+    _replace_gaiji_notes(doc, stats)
+    _replace_detached_gaiji_notes(doc, stats)
     _rewrite_links(doc, page_url, resolve, stats)
     _logical_styles(doc)
 

@@ -1,5 +1,8 @@
 import io
+import json
+import re
 import zipfile
+from importlib import resources
 from pathlib import Path
 
 from aozora_zim import gaiji, kana
@@ -28,6 +31,37 @@ def test_jisx0213_planes_and_sequences():
     assert gaiji.jisx0213(1, 4, 87) == "か゚"  # two code points
     assert gaiji.jisx0213(2, 1, 1) == "\U00020089"  # outside the BMP
     assert gaiji.jisx0213(3, 1, 1) is None
+    # Python's decoder gives ⦅ ⦆ here; the Project X0213 table and the gaiji dictionary give ｟ ｠
+    assert gaiji.jisx0213(1, 2, 54) == "｟" and gaiji.jisx0213(1, 2, 55) == "｠"
+
+
+def test_gaiji_description():
+    assert gaiji.description("※［＃「てへん＋劣」、第3水準1-84-77］") == "「てへん＋劣」"
+    assert gaiji.description("※(「車＋兀」、176-8)") == "「車＋兀」"
+    assert gaiji.description("「雨かんむり／彗」、U+4A2E、164-下-18") == "「雨かんむり／彗」"
+    assert gaiji.description("感嘆符三つ") == "感嘆符三つ"
+    # a description may hold the code of another character: only the end is cut
+    assert (gaiji.description("「馬＋「柳の本字、第4水準2-14-72」のつくり」、U+99F5、ページ数-行数")
+            == "「馬＋「柳の本字、第4水準2-14-72」のつくり」")
+
+
+def test_gaiji_from_dictionary_takes_exact_descriptions_only():
+    assert gaiji.from_dictionary("「車＋兀」、176-8") == "軏"
+    assert gaiji.from_dictionary("※(「石＋龍」、12-3)") == "礲"  # an image's alt
+    assert gaiji.from_dictionary("8分の1、62-10") == "⅛"
+    assert gaiji.from_dictionary("「てへん＋覃」、U+64A2、188-4") is None  # the code decides: from_note()
+    assert gaiji.from_dictionary("「目＋來」、12-3") is None  # the dictionary gives two characters for it
+    assert gaiji.from_dictionary("「漱」の「欠」が「攵」、1-2") is None  # it says 「欠」に代えて「攵」: close is not enough
+    assert gaiji.from_dictionary("濁点付き小書き平仮名か、293-12") is None
+
+
+def test_gaiji_table_names_its_source():
+    data = json.loads(resources.files("aozora_zim").joinpath("data", "gaiji_descriptions.json").read_text(encoding="utf-8"))
+    assert data["count"] == len(data["entries"]) > 8000
+    assert data["source"]["url"].startswith("https://www.aozora.gr.jp/") and data["source"]["terms"]
+    assert re.fullmatch(r"[0-9a-f]{64}", data["source"]["sha256"])
+    assert re.fullmatch(r"[0-9a-f]{40}", data["extracted_by"]["commit"])
+    assert not set(data["ambiguous"]) & set(data["entries"])
 
 
 def test_gaiji_from_img_and_note():
@@ -129,6 +163,57 @@ def test_convert_xhtml():
     assert "ママ" not in conv.plain  # notes are not indexed
 
 
+def test_convert_gaiji_notes_written_as_text():
+    """Outside JIS X 0213 Aozora writes ※［＃…］ as text; a note with a code becomes the character."""
+    page = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body><div class="main_text">'
+        '<h3 class="naka-midashi"><a class="midashi_anchor" id="midashi10">二※<span class="notes">［＃「魚＋東」、U+9BDF、191-14］</span></a></h3>'
+        '日月相※<span class="notes">［＃「てへん＋覃」、U+64A2、188-4］</span>持する。'
+        '洞※<span class="notes">［＃濁点付き小書き平仮名か、293-12］</span>峠。'
+        '岩※<span class="notes">［＃「車＋兀」、176-8］</span>と'
+        '<img src="../../../gaiji/others/0001.png" alt="※(「石＋龍」、12-3)" class="gaiji" />。'
+        '猫<span class="notes">［＃「猫」に傍点］</span>。</div></body></html>'
+    ).encode("cp932")
+    conv = convert_work_html(page, "https://www.aozora.gr.jp/cards/000081/files/1_2.html", lambda u: None)
+    assert '相<span class="gaiji" title="「てへん＋覃」、U+64A2、188-4">撢</span>持' in conv.body_html
+    assert '洞<span class="gaiji-missing">※<span class="notes">［＃濁点付き小書き平仮名か、293-12］</span></span>峠' in conv.body_html
+    assert '岩<span class="gaiji" title="「車＋兀」、176-8">軏</span>と' in conv.body_html  # by the dictionary
+    assert '<span class="gaiji" title="※(「石＋龍」、12-3)">礲</span>。' in conv.body_html
+    assert '猫<span class="notes">［＃「猫」に傍点］</span>' in conv.body_html  # not a gaiji: no ※
+    assert conv.stats["gaiji_notes_mapped"] == 2 and conv.stats["gaiji_unmapped"] == 1
+    assert conv.stats["gaiji_dict_mapped"] == 2
+    assert conv.toc == [(2, "midashi10", "二鯟")]
+    assert "日月相撢持する。" in conv.plain and "293-12" not in conv.plain
+
+
+def test_convert_gaiji_notes_after_ruby_and_emphasis():
+    """A gaiji in ruby or 傍点 leaves its ※ there; its note follows the element, one note per ※."""
+    page = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body><div class="main_text">'
+        '<ruby><rb>※</rb><rp>（</rp><rt>げつ</rt><rp>）</rp></ruby><span class="notes">［＃「車＋兀」、555-3］</span>たり。'
+        '<ruby><rb><img src="../../../gaiji/2-89/2-89-65.png" alt="※(「車＋兒」、第4水準2-89-65)" class="gaiji" />※</rb>'
+        '<rp>（</rp><rt>げいげつ</rt><rp>）</rp></ruby><span class="notes">［＃「※」は「車＋兀」、555-4］</span>たる。'
+        '<ruby><rb>※雨※風</rb><rp>（</rp><rt>せんうしゅうふう</rt><rp>）</rp></ruby>'
+        '<span class="notes">［＃「にんべん＋孱」、51-3］</span><span class="notes">［＃「にんべん＋愁」、51-3］</span>か。'
+        '<strong class="SESAME_DOT">大※</strong><span class="notes">［＃「郷－即のへん」、232-1］</span>だけ。'
+        '<ruby><rb>※※</rb><rp>（</rp><rt>ふたつ</rt><rp>）</rp></ruby><span class="notes">［＃「車＋兀」、1-2］</span>まで。'
+        "</div></body></html>"
+    ).encode("cp932")
+    conv = convert_work_html(page, "https://www.aozora.gr.jp/cards/000081/files/1_2.html", lambda u: None)
+    body = conv.body_html
+    assert '<rb><span class="gaiji" title="「車＋兀」、555-3">軏</span></rb>' in body
+    assert ('<span class="gaiji" title="※(「車＋兒」、第4水準2-89-65)">輗</span>'
+            '<span class="gaiji" title="「※」は「車＋兀」、555-4">軏</span></rb>') in body
+    assert ('<rb><span class="gaiji" title="「にんべん＋孱」、51-3">僝</span>雨'
+            '<span class="gaiji" title="「にんべん＋愁」、51-3">僽</span>風</rb>') in body
+    assert '大<span class="gaiji" title="「郷－即のへん」、232-1">\U00028675</span></strong>だけ' in body
+    assert "555-3］" not in body and "555-4］" not in body and "51-3］" not in body and "232-1］" not in body
+    # two marks and one note do not pair up: left as they are
+    assert '<rb>※※</rb>' in body and '<span class="notes">［＃「車＋兀」、1-2］</span>まで' in body
+    assert conv.stats["gaiji_dict_mapped"] == 5 and conv.stats["gaiji_mapped"] == 1
+    assert "軏たり。輗軏たる。僝雨僽風か。" in conv.plain
+
+
 def test_convert_rewrites_physical_styles_and_links():
     page = (
         '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body>'
@@ -149,6 +234,7 @@ def test_text_zip_conversion():
         "-------------------------------------------------------\r\n【テキスト中に現れる記号について】\r\n"
         "《》：ルビ\r\n-------------------------------------------------------\r\n\r\n"
         "一番｜獰悪《どうあく》な種族で、林※［＃「てへん＋劣」、第3水準1-84-77］の中。\r\n"
+        "岩※［＃「車＋兀」、176-8］の上。\r\n"
         "［＃改ページ］\r\n\r\n底本：「全集」\r\n2005年1月1日作成\r\n"
     ).encode("cp932")
     buf = io.BytesIO()
@@ -157,7 +243,9 @@ def test_text_zip_conversion():
     conv = convert_text_zip(buf.getvalue())
     assert conv.title == "銀河の話"
     assert "<ruby><rb>獰悪</rb><rp>（</rp><rt>どうあく</rt>" in conv.body_html
-    assert "挘" in conv.body_html and conv.stats["gaiji_mapped"] == 1
+    assert "挘" in conv.body_html and conv.stats["gaiji_notes_mapped"] == 1
+    assert '岩<span class="gaiji" title="「車＋兀」、176-8">軏</span>の上' in conv.body_html
+    assert conv.stats["gaiji_dict_mapped"] == 1 and "岩軏の上。" in conv.plain
     assert '<hr class="pagebreak" />' in conv.body_html
     assert "記号について" not in conv.body_html
     assert conv.colophon_dates == ["2005-01-01"]

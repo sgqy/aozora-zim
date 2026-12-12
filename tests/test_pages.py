@@ -68,7 +68,8 @@ def test_our_own_text_is_in_plain_form():
     conv = Converted(
         title=w.title, head_html="", toc=[], body_html="", colophon_html="", notes_html="",
         encoding="cp932", legacy=False, colophon_dates=[],
-        stats={"gaiji_mapped": 2, "gaiji_unmapped": 1, "images_dropped": 1},
+        stats={"gaiji_mapped": 2, "gaiji_notes_mapped": 1, "gaiji_dict_mapped": 1, "gaiji_unmapped": 1,
+               "images_dropped": 1},
     )
     meta = {}
 
