@@ -53,6 +53,24 @@ def test_plan_fetches_missing_and_changed_files_only(tmp_path):
     s.client.close()
 
 
+def test_texts_bring_the_text_zips_of_works_read_from_xhtml_last(tmp_path):
+    cat = make_catalog(make_work(1), make_work(2))
+    s = syncer(tmp_path)
+    assert [t.kind for t in s.plan(cat, set())] == ["xhtml", "xhtml"]
+    s.state.close()
+    s.client.close()
+    s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, texts=True))
+    ref = cat.works[2].text
+    s.mirror.write(ref.url, b"x")
+    s.state.upsert_resource(ref.url, kind="textzip", work_id=2, sha256="h", csv_date=ref.date, csv_revision="0")
+    tasks = s.plan(cat, set())
+    assert [(t.kind, t.work_id, t.reasons) for t in tasks] == [
+        ("xhtml", 1, ["missing"]), ("xhtml", 2, ["missing"]), ("textzip", 1, ["missing"])]
+    assert tasks[2].url == cat.works[1].text.url
+    s.state.close()
+    s.client.close()
+
+
 def test_revalidation_picks_oldest_checked_files(tmp_path):
     s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, revalidate=0.5))
     cat = make_catalog(*(make_work(i) for i in range(1, 5)))

@@ -94,7 +94,7 @@ The snapshot lives in a draft release, which only users with write access can se
 
 | Command | What it does | Common options |
 |---|---|---|
-| `sync` | Check the indexes; fetch new, changed or missing files | `--revalidate`, `--max-minutes`, `--only-persons`, `--cards`, `--dry-run`, `--fresh`, `--accept-index` |
+| `sync` | Check the indexes; fetch new, changed or missing files | `--revalidate`, `--max-minutes`, `--only-persons`, `--cards`, `--texts`, `--dry-run`, `--fresh`, `--accept-index` |
 | `build` | Build the ZIM and its report from the mirror | `--publisher`, `--date`, `--no-fonts`, `--no-fulltext`, `--include-copyrighted` (private use only) |
 | `check` | Check a ZIM with zimcheck in Docker | |
 | `serve` | Serve the ZIMs in `out/` with kiwix-serve in Docker | `--port`, `--stop` |

@@ -161,6 +161,7 @@ class SyncOptions:
     contact: str | None = None
     persons: bool = True
     cards: bool = False
+    texts: bool = False  # also the text zips of works read from XHTML, to check the text converter against them
     renewal: bool = True
     revalidate: float = 0.0
     only_persons: set[int] | None = None
@@ -595,6 +596,19 @@ class Syncer:
                     if not waits(res, wid in changed_works):
                         tasks.append(Task(ref.url, kind, 0, reasons, work_id=wid, ref=ref,
                                           need_body=reasons == ["missing"]))
+            if self.opts.texts and main and main[0] == "xhtml" and w.text.on_aozora \
+                    and w.text.url.lower().endswith(".zip"):
+                ref = w.text  # the text the XHTML was made from: the build does not read it
+                res = self.state.resource(ref.url)
+                if res is None or res["sha256"] is None or not self.mirror.exists(ref.url):
+                    reason = "missing"
+                elif (res["csv_date"], res["csv_revision"]) != (ref.date, ref.revision):
+                    reason = "index_changed"
+                else:
+                    reason = ""
+                if reason and not waits(res, wid in changed_works):
+                    tasks.append(Task(ref.url, "textzip", 4, [reason], work_id=wid, ref=ref,
+                                      need_body=reason == "missing"))
             if self.opts.cards and w.card_url:
                 res = self.state.resource(w.card_url)
                 if res is None or not self.mirror.exists(w.card_url):
