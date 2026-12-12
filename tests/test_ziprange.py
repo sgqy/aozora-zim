@@ -10,6 +10,7 @@ import httpx
 from aozora_zim import aozoratext
 from aozora_zim.fetcher import PoliteClient
 from aozora_zim.sync import Syncer, SyncOptions
+from test_fetcher import without_robots
 
 URL = "https://www.aozora.gr.jp/cards/001505/files/12345_ruby_99.zip"
 TEXT = ("ピーターラビットのおはなし\n\n" + "むかしむかし、あるところに……\r\n" * 200).encode("cp932")
@@ -62,7 +63,7 @@ class RangeServer:
 def syncer(tmp_path, server: RangeServer) -> Syncer:
     s = Syncer(SyncOptions(work_dir=tmp_path, persons=False))
     s.client.close()
-    s.client = PoliteClient("test", min_interval=0, transport=httpx.MockTransport(server.handler))
+    s.client = PoliteClient("test", min_interval=0, transport=without_robots(server.handler))
     return s
 
 
@@ -127,7 +128,7 @@ def test_file_changing_between_requests_falls_back_to_the_new_whole_file(tmp_pat
 
     s = syncer(tmp_path, server)
     s.client.close()
-    s.client = PoliteClient("test", min_interval=0, transport=httpx.MockTransport(handler))
+    s.client = PoliteClient("test", min_interval=0, transport=without_robots(handler))
     status, body, _, _ = s.get_textzip(URL)
     assert status == 200 and server.log[1].startswith("bytes=")  # If-Range did not match: 200
     assert aozoratext.read_text_zip(body).endswith("（改訂）".encode("cp932"))

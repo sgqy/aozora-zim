@@ -14,6 +14,7 @@ from aozora_zim.state import State
 from aozora_zim.sync import Syncer, SyncOptions
 
 from test_incremental import make_catalog, make_work
+from test_fetcher import without_robots
 
 COLOPHON = "<p>本文</p><p>底本：「全集」筑摩書房<br>{extra}</p>"
 CC_BY = "この作品は「クリエイティブ・コモンズ 表示 2.1 日本」（http://creativecommons.org/licenses/by/2.1/jp/）で公開されています。"
@@ -126,17 +127,23 @@ def test_sync_treats_withheld_files_as_known(work_dir, tmp_path):
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.headers.get("if-none-match"))
-        return httpx.Response(304)
+        if request.headers.get("if-none-match"):
+            return httpx.Response(304)
+        return httpx.Response(200, content=b'<html><div class="main_text">2</div></html>', headers={"ETag": '"e3"'})
 
     s.client.close()
-    s.client = PoliteClient("test", transport=httpx.MockTransport(handler), min_interval=0)
+    s.client = PoliteClient("test", transport=without_robots(handler), min_interval=0)
     status, body, changed, _ = s.get(catalog.works[2].html.url, "xhtml", work_id=2)
     assert (status, body, changed, seen) == (304, None, False, ['"e2"'])
     assert not s.mirror.exists(catalog.works[2].html.url)
 
-    # if the work leaves copyright, the withheld file is fetched like a missing one
+    # if the work leaves copyright, the withheld file is fetched like a missing one: whole, without validators
     catalog.works[2] = replace(catalog.works[2], copyrighted=False)
-    assert [(t.work_id, t.reasons) for t in s.plan(catalog, set())] == [(2, ["missing"])]
+    tasks = s.plan(catalog, set())
+    assert [(t.work_id, t.reasons, t.need_body) for t in tasks] == [(2, ["missing"], True)]
+    s.run_task(tasks[0], catalog)
+    assert seen[-1] is None and s.mirror.exists(catalog.works[2].html.url)
+    assert (st.resource(catalog.works[2].html.url)["withheld"], st.resource(catalog.works[2].html.url)["etag"]) == (0, '"e3"')
     st.close()
     s.client.close()
 

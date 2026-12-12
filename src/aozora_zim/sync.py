@@ -18,7 +18,15 @@ missing locally, or when it is picked for rolling revalidation. Every
 disagreement is recorded as an event instead of being silently resolved.
 
 A file a snapshot left out (``withheld``, see snapshot.py) is not missing: its
-validators are still sent, so the server answers 304 and nothing travels.
+validators are still sent, so the server answers 304 and nothing travels. Once
+the ZIM needs that file again (the work became free, or is listed again), it is
+fetched without validators, like any missing file.
+
+Before a run acts, two guards look at its size: an index that changed more than
+INDEX_GUARD allows stops the run and is not stored, and more than BULK_LIMIT
+files to download whole need --fresh. A URL that fails waits 1, 2, 4, ... days
+before the next try. The action for every state is listed in
+docs/incremental.md.
 
 Text zips travel by HTTP Range: only the .txt member is transferred, and the
 mirror keeps a zip that holds that member alone (see ziprange.py).
@@ -26,6 +34,7 @@ mirror keeps a zip that holds that member alone (see ziprange.py).
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import hashlib
 import json
@@ -37,9 +46,11 @@ import time
 import zipfile
 import zlib
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import aozoratext, ziprange
 from .catalog import (
@@ -56,9 +67,21 @@ from .catalog import (
     parse_whatsnew,
     read_csv_zip,
 )
-from .config import CSV_PATH, OLD_BASE, PERSON_PATH, RENEWAL_BASE, WHATSNEW_PATH, user_agent
+from .config import (
+    AOZORA_HOSTS,
+    BACKOFF_MAX_DAYS,
+    BULK_LIMIT,
+    CSV_PATH,
+    INDEX_GUARD,
+    OLD_BASE,
+    PERSON_PATH,
+    RENEWAL_BASE,
+    RENEWAL_EVERY_DAYS,
+    WHATSNEW_PATH,
+    user_agent,
+)
 from .convert import decode
-from .fetcher import FetchError, PoliteClient, ServerTrouble
+from .fetcher import Disallowed, Fetched, FetchError, PoliteClient, Refused, RobotsUnavailable, ServerTrouble
 from .mirror import Mirror
 from .state import State, now
 
@@ -71,6 +94,67 @@ def content_range(value: str | None) -> tuple[int, int, int] | None:
     """(first byte, last byte, total size) from a Content-Range header."""
     m = CONTENT_RANGE.match(value or "")
     return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+class BadIndex(RuntimeError):
+    """The index (the CSV zip) did not arrive, or is not readable."""
+
+
+class Unacceptable(RuntimeError):
+    """A 200 answer whose body is not the kind of file asked for (an error or parking page)."""
+
+
+MAIN_TEXT = b'class="main_text"'
+Check = Callable[[bytes, "bytes | None"], "str | None"]  # (new body, mirrored body) -> why it is refused
+
+
+def parse_index(body: bytes | None) -> Catalog:
+    """The catalog in an index zip. BadIndex when it is not one."""
+    try:
+        catalog = parse_catalog(read_csv_zip(body or b""))
+    except (zipfile.BadZipFile, StopIteration, UnicodeDecodeError, KeyError, ValueError, csv.Error, zlib.error,
+            EOFError) as exc:
+        raise BadIndex(f"not a readable index ({exc!r})") from exc
+    if not catalog.works:
+        raise BadIndex("the index lists no works")
+    return catalog
+
+
+def looks_like_html(body: bytes, mirrored: bytes | None) -> str | None:
+    """Why ``body`` cannot be a page of the site, or None."""
+    return None if re.search(rb"<html", body[:4096], re.I) else "no <html> near the start"
+
+
+def looks_like_work(body: bytes, mirrored: bytes | None) -> str | None:
+    """Like looks_like_html; and a work file whose copy here has its main text must keep it."""
+    if why := looks_like_html(body, mirrored):
+        return why
+    if mirrored is not None and MAIN_TEXT in mirrored and MAIN_TEXT not in body:
+        return 'no class="main_text", which the copy in the mirror has'
+    return None
+
+
+def today() -> str:
+    return dt.datetime.now(dt.timezone.utc).date().isoformat()
+
+
+def retry_date(failures: int, day: dt.date | None = None) -> str:
+    """The first UTC date a URL that failed ``failures`` times in a row may be asked for again."""
+    day = day or dt.datetime.now(dt.timezone.utc).date()
+    return (day + dt.timedelta(days=min(2 ** min(failures - 1, 16), BACKOFF_MAX_DAYS))).isoformat()
+
+
+GUARD_LABELS = {"withdrawn": "撤下", "changed": "变化", "new": "新增"}
+
+
+def index_anomaly(counts: dict[str, int], known: int) -> dict[str, tuple[int, int]]:
+    """The kinds of change in the index above INDEX_GUARD: {kind: (count, limit)}."""
+    out = {}
+    for kind, (least, share) in INDEX_GUARD.items():
+        limit = max(least, math.floor(known * share))
+        if counts.get(kind, 0) > limit:
+            out[kind] = (counts[kind], limit)
+    return out
 
 
 @dataclass
@@ -86,6 +170,8 @@ class SyncOptions:
     limit: int | None = None
     dry_run: bool = False
     max_minutes: float | None = None  # stop starting new downloads after this; the next run goes on
+    fresh: bool = False  # allow more than BULK_LIMIT whole downloads (a first full crawl)
+    accept_index: bool = False  # act on an index that changed more than INDEX_GUARD allows
 
 
 @dataclass
@@ -97,6 +183,7 @@ class Task:
     work_id: int | None = None
     person_id: int | None = None
     ref: FileRef | None = None
+    need_body: bool = False  # the mirror must get the body, so no validators are sent
 
 
 @dataclass
@@ -106,6 +193,7 @@ class IndexView:
     catalog: Catalog | None = None
     csv_info: dict[str, Any] = field(default_factory=dict)
     whatsnew: list[WhatsNew] = field(default_factory=list)
+    pending: tuple[str, Fetched, Any, bool] | None = None  # the CSV answer, stored once the run accepts it
 
 
 def load_mirrored_catalog(mirror: Mirror, renewal: bool = True) -> tuple[Catalog, dict[str, Any]]:
@@ -155,10 +243,11 @@ class Syncer:
         self.opts = opts
         self.state = State(opts.work_dir / "state.sqlite")
         self.mirror = Mirror(opts.work_dir / "mirror")
-        self.client = PoliteClient(user_agent(opts.contact), min_interval=opts.min_interval)
-        self.run_id = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+        self.client = PoliteClient(user_agent(opts.contact), min_interval=opts.min_interval, hosts=AOZORA_HOSTS)
+        self.run_id = dt.datetime.now().strftime("%Y%m%dT%H%M%S.%f")  # two runs may start within a second
         self.events: Counter[str] = Counter()
         self.checks: list[tuple[str, Any]] = []
+        self.waiting = 0  # planned URLs left out because they failed lately
 
     # -- helpers --------------------------------------------------------------
     def event(self, level: str, code: str, **kw: Any) -> None:
@@ -167,51 +256,75 @@ class Syncer:
         if level != "info":
             print(f"  [{level}] {code} {kw.get('work_id') or ''} {kw.get('detail') or ''}"[:300], file=sys.stderr)
 
-    def _known(self, prev: Any, have: bool) -> bool:
-        """Whether the validators of ``prev`` may be sent: the body is here, or a snapshot withheld it."""
-        return bool(prev and (have or prev["withheld"]))
+    def _known(self, prev: Any, have: bool, need_body: bool = False) -> bool:
+        """Whether the validators of ``prev`` may be sent: the body is here, or a snapshot
+        withheld it and it is not needed now. A 304 brings no body, so a needed one is
+        asked for without validators."""
+        return bool(prev and (have or (prev["withheld"] and not need_body)))
+
+    def _note_redirect(self, url: str, fetched: Fetched, work_id: int | None) -> None:
+        if fetched.location is not None:
+            self.event("warn", "redirect_not_followed", work_id=work_id, url=url, detail=fetched.location)
+        elif fetched.redirects:
+            self.event("info", "redirected", work_id=work_id, url=url, detail=fetched.url)
 
     def _rel(self, url: str) -> str:
         return self.mirror.path_for(url).relative_to(self.mirror.root).as_posix()
 
-    def get(self, url: str, kind: str, **fields: Any) -> tuple[int, bytes | None, bool, Any]:
-        """Conditional GET. Returns (status, body or mirrored body, content changed, previous row)."""
+    def get(self, url: str, kind: str, *, need_body: bool = False, check: Check | None = None,
+            **fields: Any) -> tuple[int, bytes | None, bool, Any]:
+        """Conditional GET. Returns (status, body or mirrored body, content changed, previous row).
+
+        A 200 whose body fails ``check`` raises Unacceptable, and the mirror keeps its copy.
+        """
         prev = self.state.resource(url)
         have = self.mirror.exists(url)
-        known = self._known(prev, have)
+        known = self._known(prev, have, need_body)
         fetched = self.client.fetch(
             url,
             etag=prev["etag"] if known else None,
             last_modified=prev["last_modified"] if known else None,
         )
+        self._note_redirect(url, fetched, fields.get("work_id"))
         stamp = now()
         if fetched.status == 304 and known:
-            self.state.upsert_resource(url, kind=kind, status=304, validated_at=stamp, **fields)
+            self.state.upsert_resource(url, kind=kind, status=304, validated_at=stamp, failures=0, retry_after=None,
+                                       **fields)
             return 304, self.mirror.read(url), False, prev
         if fetched.status == 200:
-            sha = hashlib.sha256(fetched.content).hexdigest()
-            changed = not (prev and prev["sha256"] == sha)
-            if changed or not have:
-                self.mirror.write(url, fetched.content)
-            self.state.upsert_resource(
-                url,
-                kind=kind,
-                local_path=self._rel(url),
-                etag=fetched.etag,
-                last_modified=fetched.last_modified,
-                sha256=sha,
-                size=len(fetched.content),
-                status=200,
-                fetched_at=stamp,
-                validated_at=stamp,
-                withheld=0,
-                **fields,
-            )
+            if check is not None and (why := check(fetched.content, self.mirror.read(url) if have else None)):
+                raise Unacceptable(f"{url}: {why}")
+            changed = self._store(url, kind, fetched.content, fetched, prev, have, stamp, fields)
             return 200, fetched.content, changed, prev
         self.state.upsert_resource(url, kind=kind, status=fetched.status, **fields)
         return fetched.status, self.mirror.read(url), False, prev
 
-    def get_textzip(self, url: str, **fields: Any) -> tuple[int, bytes | None, bool, Any]:
+    def _store(self, url: str, kind: str, content: bytes, fetched: Fetched, prev: Any, have: bool, stamp: str,
+               fields: dict[str, Any]) -> bool:
+        """Keep a 200 answer: the body in the mirror, its hash and validators in the state. Returns whether it changed."""
+        sha = hashlib.sha256(content).hexdigest()
+        changed = not (prev and prev["sha256"] == sha)
+        if changed or not have:
+            self.mirror.write(url, content)
+        self.state.upsert_resource(
+            url,
+            kind=kind,
+            local_path=self._rel(url),
+            etag=fetched.etag,
+            last_modified=fetched.last_modified,
+            sha256=sha,
+            size=len(content),
+            status=200,
+            fetched_at=stamp,
+            validated_at=stamp,
+            withheld=0,
+            failures=0,
+            retry_after=None,
+            **fields,
+        )
+        return changed
+
+    def get_textzip(self, url: str, *, need_body: bool = False, **fields: Any) -> tuple[int, bytes | None, bool, Any]:
         """Like get() for a text zip, but only the text member travels.
 
         The first request is conditional and asks for the last 64 KiB. A small zip
@@ -222,7 +335,7 @@ class Syncer:
         """
         prev = self.state.resource(url)
         have = self.mirror.exists(url)
-        known = self._known(prev, have)
+        known = self._known(prev, have, need_body)
         identity = {"Accept-Encoding": "identity"}
         first = self.client.fetch(
             url,
@@ -230,9 +343,11 @@ class Syncer:
             last_modified=prev["last_modified"] if known else None,
             extra_headers={**identity, "Range": f"bytes=-{ziprange.TAIL}"},
         )
+        self._note_redirect(url, first, fields.get("work_id"))
         stamp = now()
         if first.status == 304 and known:
-            self.state.upsert_resource(url, kind="textzip", status=304, validated_at=stamp, **fields)
+            self.state.upsert_resource(url, kind="textzip", status=304, validated_at=stamp, failures=0,
+                                       retry_after=None, **fields)
             return 304, self.mirror.read(url), False, prev
         if first.status not in (200, 206):
             self.state.upsert_resource(url, kind="textzip", status=first.status, **fields)
@@ -267,7 +382,7 @@ class Syncer:
                     name, text = ziprange.member_from_bytes(source.content)
                     size = len(source.content)
         except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
-            raise FetchError(f"{url}: no readable text in the zip ({exc})") from exc
+            raise Unacceptable(f"{url}: no readable text in the zip ({exc})") from exc
 
         sha = hashlib.sha256(text).hexdigest()
         changed = not (prev and prev["sha256"] == sha)
@@ -286,6 +401,8 @@ class Syncer:
             fetched_at=stamp,
             validated_at=stamp,
             withheld=0,
+            failures=0,
+            retry_after=None,
             **fields,
         )
         return 200, slim, changed, prev
@@ -314,25 +431,88 @@ class Syncer:
 
     # -- index ------------------------------------------------------------------
     def read_index(self, base: str, whatsnew: bool) -> IndexView:
+        """The index of one site. The CSV is read and checked here, and kept by store_index
+        only once the run accepts it: a broken or implausible index never replaces a good one."""
         view = IndexView(base=base)
-        status, body, _, _ = self.get(base, "index")
+        body = self._index_page(base)
         if body:
             view.top = parse_top(body.decode("utf-8", "replace"))
-        status, body, changed, prev = self.get(base + CSV_PATH, "index")
-        if body:
-            view.catalog = parse_catalog(read_csv_zip(body))
-            row = self.state.resource(base + CSV_PATH)
-            view.csv_info = {
-                "status": status,
-                "changed": changed,
-                "last_modified": row["last_modified"] if row else None,
-                "sha256": row["sha256"] if row else None,
-            }
+        url = base + CSV_PATH
+        prev = self.state.resource(url)
+        have = self.mirror.exists(url)
+        for conditional in (True, False):
+            known = conditional and self._known(prev, have)
+            fetched = self.client.fetch(
+                url,
+                etag=prev["etag"] if known else None,
+                last_modified=prev["last_modified"] if known else None,
+            )
+            self._note_redirect(url, fetched, None)
+            if fetched.status == 304 and known:
+                body = self.mirror.read(url)
+            elif fetched.status == 200:
+                body = fetched.content
+            else:
+                raise BadIndex(f"{url}: HTTP {fetched.status}")
+            try:
+                view.catalog = parse_index(body)
+                break
+            except BadIndex:
+                if fetched.status == 200:
+                    raise
+                # the copy in the mirror is unreadable: ask once more, for the whole file
+        view.pending = (url, fetched, prev, have)
+        sha = hashlib.sha256(body or b"").hexdigest()
+        view.csv_info = {
+            "status": fetched.status,
+            "changed": not (prev and prev["sha256"] == sha),
+            "last_modified": (fetched.last_modified if fetched.status == 200 else None)
+            or (prev["last_modified"] if prev else None),
+            "sha256": sha,
+        }
         if whatsnew:
-            status, body, _, _ = self.get(base + WHATSNEW_PATH, "index")
+            body = self._index_page(base + WHATSNEW_PATH)
             if body:
                 view.whatsnew = parse_whatsnew(body.decode("utf-8", "replace"))
         return view
+
+    def store_index(self, view: IndexView) -> None:
+        """Keep the CSV that read_index checked: the run goes ahead with it."""
+        if view.pending is None:
+            return
+        url, fetched, prev, have = view.pending
+        stamp = now()
+        if fetched.status == 304:
+            self.state.upsert_resource(url, kind="index", status=304, validated_at=stamp)
+        else:
+            self._store(url, "index", fetched.content, fetched, prev, have, stamp, {})
+        view.pending = None
+
+    def mirrored_renewal(self) -> IndexView | None:
+        """The 新館 index from the mirror, if it was read in the last RENEWAL_EVERY_DAYS days."""
+        url = RENEWAL_BASE + CSV_PATH
+        row = self.state.resource(url)
+        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=RENEWAL_EVERY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if row is None or not row["validated_at"] or row["validated_at"] < since:
+            return None
+        try:
+            catalog = parse_index(self.mirror.read(url))
+        except BadIndex:
+            return None
+        return IndexView(base=RENEWAL_BASE, catalog=catalog, csv_info={
+            "status": None, "changed": False, "last_modified": row["last_modified"], "sha256": row["sha256"]})
+
+    def _index_page(self, url: str) -> bytes | None:
+        """A page used only for cross-checks (top page, 新着情報). None when it cannot be had this time."""
+        try:
+            status, body, _, _ = self.get(url, "index", check=looks_like_html)
+        except (FetchError, Unacceptable, Disallowed) as exc:
+            self.event("warn", "index_page_failed", url=url, detail=str(exc))
+            return None
+        if status not in (200, 304) or not body:
+            self.event("warn", "index_page_failed", url=url, detail=f"HTTP {status}")
+            return None
+        return body
 
     def cross_check(self, old: IndexView, new: IndexView | None, info: dict[str, Any]) -> None:
         def check(label: str, value: Any, ok: bool, code: str, detail: Any = None) -> None:
@@ -386,9 +566,20 @@ class Syncer:
         return ids
 
     def plan(self, catalog: Catalog, changed_works: set[int]) -> list[Task]:
+        """What to fetch, and why. ``changed_works``: works new or changed in the index this run."""
         tasks: list[Task] = []
         planned: set[str] = set()
+        day = today()
+        self.waiting = 0
         work_ids = self.selected_works(catalog)
+
+        def waits(res: Any, index_moved: bool) -> bool:
+            """A URL that failed lately waits for its retry date, unless the index changed for it."""
+            if res is None or index_moved or not res["retry_after"] or res["retry_after"] <= day:
+                return False
+            self.waiting += 1
+            return True
+
         for wid in work_ids:
             w = catalog.works[wid]
             main = w.main_file()
@@ -403,27 +594,38 @@ class Syncer:
                 elif (res["csv_date"], res["csv_revision"]) != (ref.date, ref.revision):
                     reasons.append("index_changed")
                 if reasons:
-                    tasks.append(Task(ref.url, kind, 0, reasons, work_id=wid, ref=ref))
                     planned.add(ref.url)
+                    if not waits(res, wid in changed_works):
+                        tasks.append(Task(ref.url, kind, 0, reasons, work_id=wid, ref=ref,
+                                          need_body=reasons == ["missing"]))
             if self.opts.cards and w.card_url:
                 res = self.state.resource(w.card_url)
                 if res is None or not self.mirror.exists(w.card_url):
-                    tasks.append(Task(w.card_url, "card", 2, ["missing"], work_id=wid))
+                    reason = "missing"
                 elif res["csv_date"] != w.updated:
-                    tasks.append(Task(w.card_url, "card", 2, ["index_changed"], work_id=wid))
+                    reason = "index_changed"
+                else:
+                    reason = ""
+                if reason and not waits(res, wid in changed_works):
+                    tasks.append(Task(w.card_url, "card", 2, [reason], work_id=wid, need_body=reason == "missing"))
         if self.opts.persons:
             pids = sorted({c.person_id for wid in work_ids for c in catalog.works[wid].credits})
             touched = {c.person_id for wid in changed_works for c in catalog.works[wid].credits} if changed_works else set()
             for pid in pids:
                 url = OLD_BASE + PERSON_PATH.format(pid=pid)
                 if not self.mirror.exists(url):
-                    tasks.append(Task(url, "person", 1, ["missing"], person_id=pid))
+                    reason = "missing"
                 elif pid in touched:
-                    tasks.append(Task(url, "person", 1, ["works_changed"], person_id=pid))
+                    reason = "works_changed"
+                else:
+                    continue
+                if not waits(self.state.resource(url), pid in touched):
+                    tasks.append(Task(url, "person", 1, [reason], person_id=pid, need_body=reason == "missing"))
         if self.opts.revalidate > 0:
             known = [
                 r for r in self.state.resources()
                 if r["kind"] in ("xhtml", "textzip") and r["url"] not in planned and r["sha256"]
+                and not (r["retry_after"] and r["retry_after"] > day)
             ]
             if self.opts.only_persons:
                 wanted = set(work_ids)
@@ -450,9 +652,10 @@ class Syncer:
             assert t.ref is not None
             fields = {"work_id": t.work_id}
             if t.kind == "textzip":
-                status, body, changed, prev = self.get_textzip(t.url, **fields)
+                status, body, changed, prev = self.get_textzip(t.url, need_body=t.need_body, **fields)
             else:
-                status, body, changed, prev = self.get(t.url, t.kind, **fields)
+                status, body, changed, prev = self.get(t.url, t.kind, need_body=t.need_body, check=looks_like_work,
+                                                       **fields)
             had = bool(prev and prev["sha256"])
             if status == 200:
                 if had and changed:
@@ -479,9 +682,9 @@ class Syncer:
                                detail={"csv": [t.ref.date, t.ref.revision]})
                 self.state.upsert_resource(t.url, kind=t.kind, csv_date=t.ref.date, csv_revision=t.ref.revision)
             else:
-                self.event("warn", "fetch_failed", work_id=t.work_id, url=t.url, detail=f"HTTP {status}")
+                self.failed(t, "fetch_failed", f"HTTP {status}")
         elif t.kind == "person":
-            status, body, _, _ = self.get(t.url, "person")
+            status, body, _, _ = self.get(t.url, "person", need_body=t.need_body, check=looks_like_html)
             if status in (200, 304) and body:
                 listed = set(parse_person_page(body.decode("utf-8", "replace"))["published_work_ids"])
                 ours = {wid for wid, w in catalog.works.items() if any(c.person_id == t.person_id for c in w.credits)}
@@ -490,10 +693,11 @@ class Syncer:
                                detail={"person": t.person_id, "only_page": sorted(listed - ours)[:50],
                                        "only_csv": sorted(ours - listed)[:50]})
             elif status not in (200, 304):
-                self.event("warn", "fetch_failed", url=t.url, detail=f"HTTP {status}")
+                self.failed(t, "fetch_failed", f"HTTP {status}")
         elif t.kind == "card":
             w = catalog.works[t.work_id]
-            status, body, _, _ = self.get(t.url, "card", work_id=t.work_id, csv_date=w.updated)
+            status, body, _, _ = self.get(t.url, "card", need_body=t.need_body, check=looks_like_html,
+                                          work_id=t.work_id, csv_date=w.updated)
             if status in (200, 304) and body:
                 files = parse_card_page(body.decode("utf-8", "replace"))["files"]
                 main = w.main_file()
@@ -507,7 +711,24 @@ class Syncer:
                         self.event("info", "card_date_mismatch", work_id=t.work_id, url=t.url,
                                    detail={"csv": main[1].date, "card": hit["last"]})
             elif status not in (200, 304):
-                self.event("warn", "fetch_failed", work_id=t.work_id, url=t.url, detail=f"HTTP {status}")
+                self.failed(t, "fetch_failed", f"HTTP {status}")
+
+    def failed(self, t: Task, code: str, detail: str) -> None:
+        """Record a task that brought nothing usable. Its URL waits 1, 2, 4, ... days before the next try."""
+        row = self.state.resource(t.url)
+        failures = (row["failures"] if row else 0) + 1
+        until = retry_date(failures)
+        ids = {"work_id": t.work_id} if t.work_id is not None else {}
+        self.state.upsert_resource(t.url, kind=t.kind, failures=failures, retry_after=until, **ids)
+        self.event("warn", code, work_id=t.work_id, url=t.url,
+                   detail={"error": detail, "failures": failures, "retry_after": until})
+
+    def stop(self, summary: dict[str, Any], code: str, message: str, detail: Any = None) -> dict[str, Any]:
+        """End the run before it fetches anything more, and say why."""
+        self.event("error", code, detail=detail if detail is not None else message)
+        summary["stopped"] = message
+        print(message, file=sys.stderr)
+        return summary
 
     @staticmethod
     def _colophon(kind: str, body: bytes | None) -> list[str]:
@@ -528,6 +749,7 @@ class Syncer:
         st.start_run(self.run_id)
         summary: dict[str, Any] = {"run_id": self.run_id}
         started = time.monotonic()
+        old_host = urlsplit(OLD_BASE).hostname
         try:
             compacted = {"files": 0} if self.opts.dry_run else self.compact_textzips()
             if compacted["files"]:
@@ -535,47 +757,68 @@ class Syncer:
                 print(f"镜像中 {compacted['files']} 个文本 zip 只保留了文本，"
                       f"腾出 {compacted['bytes_saved'] / 1e6:.1f} MB", file=sys.stderr)
             print(f"User-Agent: {self.client.user_agent}", file=sys.stderr)
-            robots = self.client.robots(OLD_BASE)
-            if not robots.can_fetch(self.client.user_agent, OLD_BASE + CSV_PATH):
-                raise SystemExit("robots.txt 不允许抓取，已中止")
-            delay = robots.crawl_delay(self.client.user_agent)
-            if delay:
-                self.client.min_interval = max(self.client.min_interval, float(delay))
+            if not self.client.allowed(OLD_BASE + CSV_PATH):  # reads robots.txt first
+                return self.stop(summary, "robots_disallowed", "robots.txt 不允许抓取索引，已中止")
 
             print("正在核对索引（旧馆）……", file=sys.stderr)
-            old = self.read_index(OLD_BASE, whatsnew=True)
+            try:
+                old = self.read_index(OLD_BASE, whatsnew=True)
+            except (BadIndex, FetchError, Disallowed) as exc:
+                return self.stop(summary, "index_unavailable", f"读不到旧馆的索引，本次不抓取：{exc}")
             new = None
-            if self.opts.renewal:
+            if self.opts.renewal and not old.csv_info.get("changed") and (new := self.mirrored_renewal()) is not None:
+                print(f"新馆索引 {RENEWAL_EVERY_DAYS} 天内读过，旧馆索引也没变，这次用镜像里的副本核对。", file=sys.stderr)
+            elif self.opts.renewal:
                 print("正在核对索引（新馆）……", file=sys.stderr)
                 try:
                     new = self.read_index(RENEWAL_BASE, whatsnew=False)
-                except (FetchError, ValueError, KeyError) as exc:
+                except ServerTrouble as exc:
+                    if exc.host == old_host:
+                        raise
+                    self.event("warn", "renewal_unreadable", detail=str(exc))
+                except (BadIndex, FetchError, Disallowed) as exc:
                     self.event("warn", "renewal_unreadable", detail=repr(exc))
-            catalog, info = merge_catalogs(old.catalog, new.catalog if new else None)  # type: ignore[arg-type]
+            assert old.catalog is not None
+            catalog, info = merge_catalogs(old.catalog, new.catalog if new else None)
             self.cross_check(old, new, info)
 
-            # Diff the index against the previous run.
+            # Diff the index against the previous run, and look at the size of the change before acting on it.
             prev_works = st.works()
+            active = {wid for wid, r in prev_works.items() if r["status"] == "active"}
             first_run = not prev_works
+            fingerprints = {wid: w.fingerprint() for wid, w in catalog.works.items()}
+            new_ids = sorted(wid for wid in catalog.works if wid not in prev_works)
+            changed_ids = sorted(wid for wid in catalog.works
+                                 if wid in prev_works and prev_works[wid]["fingerprint"] != fingerprints[wid])
+            withdrawn = sorted(wid for wid in active if wid not in catalog.works)
+            # without the 新館 index, works only the 新館 lists would look withdrawn: leave them be this time
+            deferred = bool(withdrawn) and new is None and self.opts.renewal
+            counts = {"withdrawn": 0 if deferred else len(withdrawn), "changed": len(changed_ids), "new": len(new_ids)}
+            over = {} if first_run or self.opts.accept_index else index_anomaly(counts, len(active))
+            if over:
+                parts = "，".join(f"{GUARD_LABELS[k]} {n:,} 部（上限 {limit:,}）" for k, (n, limit) in over.items())
+                return self.stop(
+                    summary, "index_suspicious",
+                    f"索引和上次相比变化太大：{parts}。这次不采用新索引，也不抓取。确认无误后加 --accept-index 重新运行。",
+                    detail={"counts": counts, "withdrawn": withdrawn[:200], "changed": changed_ids[:200],
+                            "new": new_ids[:200]},
+                )
+            self.store_index(old)
+            if new is not None:
+                self.store_index(new)
             seen = now()
-            changed_works: set[int] = set()
-            new_works = 0
+            for wid in new_ids:
+                if not first_run:
+                    self.event("info", "new_work", work_id=wid, detail=catalog.works[wid].title)
+            for wid in changed_ids:
+                before = json.loads(prev_works[wid]["fields"])
+                after = catalog.works[wid].diff_fields()
+                self.event("info", "index_changed", work_id=wid, detail=sorted(k for k in after if before.get(k) != after[k]))
             for wid, w in catalog.works.items():
-                fp = w.fingerprint()
-                prev = prev_works.get(wid)
-                if prev is None:
-                    new_works += 1
-                    changed_works.add(wid)
-                    if not first_run:
-                        self.event("info", "new_work", work_id=wid, detail=w.title)
-                elif prev["fingerprint"] != fp:
-                    changed_works.add(wid)
-                    before = json.loads(prev["fields"])
-                    after = w.diff_fields()
-                    keys = sorted(k for k in after if before.get(k) != after[k])
-                    self.event("info", "index_changed", work_id=wid, detail=keys)
-                st.upsert_work(wid, fp, w.diff_fields(), seen)
-            withdrawn = [wid for wid, r in prev_works.items() if wid not in catalog.works and r["status"] == "active"]
+                st.upsert_work(wid, fingerprints[wid], w.diff_fields(), seen)
+            if deferred:
+                self.event("info", "withdrawn_deferred", detail=withdrawn[:200])
+                withdrawn = []
             for wid in withdrawn:
                 st.mark_withdrawn(wid)
                 self.event("warn", "withdrawn", work_id=wid)
@@ -590,23 +833,37 @@ class Syncer:
                 "checked_at": seen,
             })
             st.commit()
-            summary["index"] = {"works": len(catalog.works), "new": new_works, "changed": len(changed_works) - new_works,
+            summary["index"] = {"works": len(catalog.works), "new": len(new_ids), "changed": len(changed_ids),
                                 "withdrawn": len(withdrawn), "first_run": first_run}
             for label, value in self.checks:
                 print(f"  {label}: {value}", file=sys.stderr)
 
-            tasks = self.plan(catalog, changed_works if not first_run else set())
+            tasks = self.plan(catalog, set() if first_run else set(new_ids) | set(changed_ids))
             kinds = Counter(t.kind for t in tasks)
             reasons = Counter(r for t in tasks for r in t.reasons)
-            summary["planned"] = {"tasks": len(tasks), "kinds": dict(kinds), "reasons": dict(reasons)}
+            bulk = sum(t.need_body for t in tasks)
+            summary["planned"] = {"tasks": len(tasks), "kinds": dict(kinds), "reasons": dict(reasons),
+                                  "whole_files": bulk, "waiting": self.waiting}
             eta = len(tasks) * max(self.client.min_interval, 0.1) * 1.15
             eta_text = f"{eta / 60:.0f} 分钟" if eta < 7200 else f"{eta / 3600:.1f} 小时"
             print(f"计划抓取 {len(tasks)} 个 {dict(kinds)}（原因 {dict(reasons)}），预计 {eta_text}", file=sys.stderr)
+            if self.waiting:
+                print(f"另有 {self.waiting} 个失败过的地址未到重试日期，这次不请求。", file=sys.stderr)
+            if bulk > BULK_LIMIT and not (self.opts.fresh or st.get_meta("bulk")):
+                return self.stop(
+                    summary, "bulk_needs_fresh",
+                    f"计划下载 {bulk:,} 个镜像里没有的文件，超过 {BULK_LIMIT:,} 个。"
+                    "已有快照时先运行 snapshot pull；确实要大批下载（如首次全量抓取），加 --fresh。",
+                )
             if self.opts.dry_run:
                 summary["dry_run"] = True
                 return summary
+            if bulk > BULK_LIMIT and not st.get_meta("bulk"):
+                st.set_meta("bulk", {"since": now(), "files": bulk})  # later runs go on without --fresh
+                st.commit()
 
-            done = 0
+            done = skipped = 0
+            down: set[str] = set()  # hosts other than the 旧館 that stopped answering in this run
             t0 = time.monotonic()
             deadline = started + self.opts.max_minutes * 60 if self.opts.max_minutes else None
             for i, task in enumerate(tasks, 1):
@@ -615,21 +872,40 @@ class Syncer:
                     summary["deadline"] = {"minutes": self.opts.max_minutes, "tasks_left": left}
                     print(f"已到时间上限 {self.opts.max_minutes:g} 分钟，剩下 {left} 个留给下次运行。", file=sys.stderr)
                     break
+                if urlsplit(task.url).hostname in down:
+                    skipped += 1
+                    continue
                 try:
                     self.run_task(task, catalog)
+                except ServerTrouble as exc:
+                    if exc.host == old_host:
+                        raise
+                    down.add(exc.host)  # leave the rest of that host to the next run; the 旧館 goes on
+                    skipped += 1
+                    self.event("warn", "renewal_unreadable", url=task.url, detail=str(exc))
+                    continue
+                except Disallowed:
+                    self.event("warn", "robots_disallowed", work_id=task.work_id, url=task.url)
+                except Unacceptable as exc:
+                    self.failed(task, "unexpected_body", str(exc))
                 except FetchError as exc:
-                    self.event("warn", "fetch_failed", work_id=task.work_id, url=task.url, detail=str(exc))
-                done = i
-                if i % 10 == 0:
-                    st.commit()
+                    self.failed(task, "fetch_failed", str(exc))
+                st.commit()
+                done += 1
                 if i % 25 == 0 or i == len(tasks):
                     rate = i / max(time.monotonic() - t0, 1e-6)
                     left = (len(tasks) - i) / rate if rate else 0
                     print(f"  [{i}/{len(tasks)}] {rate:.2f} 个/秒，{self.client.bytes / 1e6:.1f} MB，约剩 {left / 60:.0f} 分钟",
                           file=sys.stderr)
             summary["done"] = done
+            if skipped:
+                summary["skipped"] = skipped
+            if done == len(tasks) and st.get_meta("bulk"):
+                st.set_meta("bulk", None)  # the large download is complete
         except ServerTrouble as exc:
-            self.event("error", "server_trouble", detail=str(exc))
+            code = "refused" if isinstance(exc, Refused) else "robots_unreachable" if isinstance(exc, RobotsUnavailable) \
+                else "server_trouble"
+            self.event("error", code, detail=str(exc))
             summary["stopped"] = str(exc)
         except KeyboardInterrupt:
             summary["interrupted"] = True

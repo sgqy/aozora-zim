@@ -27,6 +27,17 @@ PERSON_PATH = "index_pages/person{pid}.html"
 DEFAULT_MIN_INTERVAL = 1.0
 LATENCY_FACTOR = 1.0
 
+# A run stops before it acts on an index that changed more than this since the
+# last run: (at least this many works, or this share of the known works).
+INDEX_GUARD = {"withdrawn": (50, 0.01), "changed": (500, 0.05), "new": (500, 0.05)}
+# More files than this to download whole (not in the mirror yet) need --fresh.
+BULK_LIMIT = 500
+# A URL that failed waits 1, 2, 4, ... days before it is asked for again, at most this many.
+BACKOFF_MAX_DAYS = 30
+# The 新館 regenerates its index (3 MB) every day. It is read again only when the 旧館
+# index changed, or after this many days; other runs check against the mirrored copy.
+RENEWAL_EVERY_DAYS = 7
+
 
 def default_contact() -> str | None:
     """Who runs the crawl, for the User-Agent, when --contact is not given.

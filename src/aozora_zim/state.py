@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS resources (
     csv_date       TEXT,               -- date the index declared when last checked
     csv_revision   TEXT,               -- revision count the index declared
     colophon_date  TEXT,               -- newest date found in the file's colophon
-    withheld       INTEGER NOT NULL DEFAULT 0  -- 1: a snapshot left the body out, the validators stay
+    withheld       INTEGER NOT NULL DEFAULT 0, -- 1: a snapshot left the body out, the validators stay
+    failures       INTEGER NOT NULL DEFAULT 0, -- failed attempts since the last 200 or 304
+    retry_after    TEXT                        -- UTC date before which a failed URL is not asked for
 );
 CREATE INDEX IF NOT EXISTS resources_work ON resources(work_id);
 CREATE TABLE IF NOT EXISTS works (
@@ -75,9 +77,15 @@ class State:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(resources)")}
-        if "withheld" not in columns:  # state files from before snapshots
-            self.db.execute("ALTER TABLE resources ADD COLUMN withheld INTEGER NOT NULL DEFAULT 0")
-            self.db.commit()
+        added = {  # columns newer than some state files
+            "withheld": "INTEGER NOT NULL DEFAULT 0",
+            "failures": "INTEGER NOT NULL DEFAULT 0",
+            "retry_after": "TEXT",
+        }
+        for name, decl in added.items():
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE resources ADD COLUMN {name} {decl}")
+        self.db.commit()
 
     def close(self) -> None:
         self.db.commit()

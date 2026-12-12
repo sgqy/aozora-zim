@@ -6,8 +6,15 @@ Rules it enforces:
 - after a request that took t seconds, at least ``LATENCY_FACTOR`` x t seconds of
   idle time before the next one, so a slow server gets more air;
 - conditional requests (If-None-Match / If-Modified-Since) whenever validators exist;
+- the robots.txt of a host is read before the first request to it, and its
+  Disallow, Crawl-delay and Request-rate rules are obeyed. A robots.txt that
+  answers 4xx allows everything; one that answers 5xx or cannot be reached
+  closes the host for the run (RFC 9309);
+- redirects are followed one paced request at a time, at most five, and only
+  to ``hosts`` when that is given; any other redirect is handed back as it is;
 - Retry-After is honoured; other failures back off exponentially;
-- a run stops on its own after too many failures in a row.
+- per host, a run stops after too many failures in a row (5xx, 429, network
+  errors), or after a few refusals (401, 403, 451) with no success between.
 """
 
 from __future__ import annotations
@@ -18,7 +25,9 @@ import random
 import time
 import urllib.robotparser
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -26,18 +35,38 @@ from .config import LATENCY_FACTOR
 
 log = logging.getLogger(__name__)
 
+REDIRECTS = (301, 302, 303, 307, 308)
+REFUSALS = (401, 403, 451)
+MAX_REDIRECTS = 5
+
 
 class FetchError(RuntimeError):
     """One URL failed after all retries."""
 
 
 class ServerTrouble(RuntimeError):
-    """Too many consecutive failures: stop the run and leave the server alone."""
+    """A host failed too often in a row: stop asking it for the rest of the run."""
+
+    def __init__(self, host: str, message: str) -> None:
+        super().__init__(message)
+        self.host = host
+
+
+class Refused(ServerTrouble):
+    """The host refused several requests in a row (401, 403, 451): we may be blocked."""
+
+
+class RobotsUnavailable(ServerTrouble):
+    """robots.txt answered 5xx or could not be reached: the whole host is off limits."""
+
+
+class Disallowed(RuntimeError):
+    """robots.txt does not allow this URL. No request was sent."""
 
 
 @dataclass
 class Fetched:
-    url: str
+    url: str  # where the answer came from, after redirects
     status: int
     content: bytes
     etag: str | None
@@ -47,6 +76,8 @@ class Fetched:
     length: int | None = None  # Content-Length (the full size for HEAD)
     ranges: bool = False  # the server announced Accept-Ranges: bytes
     content_range: str | None = None  # Content-Range of a 206 answer
+    location: str | None = None  # Location of a redirect that was not followed
+    redirects: int = 0  # redirects followed to get here
 
 
 def _retry_after(resp: httpx.Response | None) -> float | None:
@@ -64,6 +95,10 @@ def _retry_after(resp: httpx.Response | None) -> float | None:
     return max(0.0, when.timestamp() - time.time())
 
 
+def _host(url: str) -> str:
+    return urlsplit(url).hostname or ""
+
+
 class PoliteClient:
     def __init__(
         self,
@@ -72,20 +107,26 @@ class PoliteClient:
         timeout: float = 60.0,
         max_retries: int = 4,
         max_failures_in_row: int = 8,
+        max_refusals_in_row: int = 3,
+        hosts: Iterable[str] | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.user_agent = user_agent
         self.min_interval = min_interval
         self.max_retries = max_retries
         self.max_failures_in_row = max_failures_in_row
+        self.max_refusals_in_row = max_refusals_in_row
+        self.hosts = frozenset(hosts) if hosts is not None else None
         self._client = httpx.Client(
             headers={"User-Agent": user_agent, "Accept-Encoding": "gzip"},
             timeout=timeout,
-            follow_redirects=True,
+            follow_redirects=False,  # followed one paced request at a time, see fetch()
             transport=transport,
         )
         self._next_at = 0.0
-        self._failures_in_row = 0
+        self._failures: Counter[str] = Counter()  # per host
+        self._refusals: Counter[str] = Counter()  # per host
+        self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
         self.requests = 0
         self.bytes = 0
         self.status_counts: Counter[int] = Counter()
@@ -104,6 +145,36 @@ class PoliteClient:
         if delay > 0:
             time.sleep(delay)
 
+    # -- robots.txt ---------------------------------------------------------------
+    def rules(self, url: str) -> urllib.robotparser.RobotFileParser:
+        """The robots.txt rules for the host of ``url``, read once per run."""
+        parts = urlsplit(url)
+        site = f"{parts.scheme}://{parts.netloc}"
+        rp = self._robots.get(site)
+        if rp is not None:
+            return rp
+        try:
+            res = self._follow(site + "/robots.txt", {}, head=False, check_robots=False, any_host=True)
+        except FetchError as exc:
+            raise RobotsUnavailable(parts.hostname or "", f"robots.txt of {site} unreadable: {exc}") from exc
+        rp = urllib.robotparser.RobotFileParser(site + "/robots.txt")
+        if res.status == 200:
+            rp.parse(res.content.decode("utf-8", "replace").splitlines())
+        else:  # 4xx, or a redirect left over: there are no rules
+            rp.parse([])
+        delay = rp.crawl_delay(self.user_agent)
+        rate = rp.request_rate(self.user_agent)
+        wait = max(float(delay or 0), rate.seconds / rate.requests if rate and rate.requests else 0.0)
+        if wait > self.min_interval:
+            log.warning("robots.txt of %s asks for %.1f s between requests", site, wait)
+            self.min_interval = wait
+        self._robots[site] = rp
+        return rp
+
+    def allowed(self, url: str) -> bool:
+        return self.rules(url).can_fetch(self.user_agent, url)
+
+    # -- requests -------------------------------------------------------------------
     def fetch(
         self,
         url: str,
@@ -113,11 +184,35 @@ class PoliteClient:
         head: bool = False,
         extra_headers: dict[str, str] | None = None,
     ) -> Fetched:
+        """One resource, after robots.txt allows it. Raises Disallowed when it does not."""
         headers = dict(extra_headers or {})
         if etag:
             headers["If-None-Match"] = etag
         if last_modified:
             headers["If-Modified-Since"] = last_modified
+        return self._follow(url, headers, head=head, check_robots=True, any_host=False)
+
+    def _follow(self, url: str, headers: dict[str, str], *, head: bool, check_robots: bool, any_host: bool) -> Fetched:
+        res = None
+        for hops in range(MAX_REDIRECTS + 1):
+            if check_robots and not self.allowed(url):
+                raise Disallowed(url)
+            res = self._request(url, headers, head)
+            res.redirects = hops
+            if res.status not in REDIRECTS or not res.location:
+                res.location = None
+                return res
+            target = urljoin(url, res.location)
+            if not any_host and self.hosts is not None and _host(target) not in self.hosts:
+                log.warning("not following %s to another site: %s", url, target)
+                return res
+            url = target
+        assert res is not None
+        return res  # too many redirects: the caller gets the last one, with its Location
+
+    def _request(self, url: str, headers: dict[str, str], head: bool) -> Fetched:
+        """One URL, without following redirects; retried while the server is in trouble."""
+        host = _host(url)
         attempt = 0
         while True:
             self._wait_turn()
@@ -137,7 +232,14 @@ class PoliteClient:
             if resp is not None:
                 self.status_counts[resp.status_code] += 1
             if resp is not None and resp.status_code < 500 and resp.status_code != 429:
-                self._failures_in_row = 0
+                self._failures[host] = 0
+                if resp.status_code in REFUSALS:
+                    self._refusals[host] += 1
+                    if self._refusals[host] >= self.max_refusals_in_row:
+                        raise Refused(host, f"{host} refused {self._refusals[host]} requests in a row, "
+                                            f"last HTTP {resp.status_code} on {url}")
+                elif resp.status_code < 400:
+                    self._refusals[host] = 0
                 self.bytes += len(resp.content)
                 length = resp.headers.get("content-length")
                 return Fetched(
@@ -151,12 +253,13 @@ class PoliteClient:
                     length=int(length) if length and length.isdigit() else None,
                     ranges=resp.headers.get("accept-ranges", "").lower() == "bytes",
                     content_range=resp.headers.get("content-range"),
+                    location=resp.headers.get("location") if resp.status_code in REDIRECTS else None,
                 )
 
-            self._failures_in_row += 1
+            self._failures[host] += 1
             reason = repr(error) if error else f"HTTP {resp.status_code}"  # type: ignore[union-attr]
-            if self._failures_in_row >= self.max_failures_in_row:
-                raise ServerTrouble(f"{self._failures_in_row} failures in a row, last {reason} on {url}")
+            if self._failures[host] >= self.max_failures_in_row:
+                raise ServerTrouble(host, f"{self._failures[host]} failures in a row on {host}, last {reason} on {url}")
             if attempt >= self.max_retries:
                 raise FetchError(f"{url}: {reason}")
             wait = _retry_after(resp)
@@ -166,13 +269,3 @@ class PoliteClient:
             log.warning("retry %s in %.0fs (%s)", url, wait, reason)
             self._next_at = time.monotonic() + wait
             attempt += 1
-
-    def robots(self, base: str) -> urllib.robotparser.RobotFileParser:
-        """Read robots.txt of ``base``; a missing file allows everything."""
-        rp = urllib.robotparser.RobotFileParser()
-        res = self.fetch(base.rstrip("/") + "/robots.txt")
-        if res.status == 200:
-            rp.parse(res.content.decode("utf-8", "replace").splitlines())
-        else:
-            rp.parse([])
-        return rp

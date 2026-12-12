@@ -41,6 +41,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--max-minutes", type=float, metavar="MINUTES",
                    help="运行这么久以后不再开始新的下载，剩下的留给下次运行")
     s.add_argument("--dry-run", action="store_true", help="只显示核对结果和抓取计划")
+    s.add_argument("--fresh", action="store_true",
+                   help="允许大批下载：镜像里没有的文件超过 500 个（如首次全量抓取）也照常抓取，直到抓完")
+    s.add_argument("--accept-index", action="store_true",
+                   help="索引和上次相比变化太大时，确认无误，照常采用新索引")
 
     b = sub.add_parser("build", help="从镜像生成 ZIM")
     b.add_argument("--out", type=Path, default=Path("out"), help="输出目录（默认 ./out）")
@@ -101,7 +105,7 @@ def cmd_sync(a: argparse.Namespace) -> int:
     summary = sync(SyncOptions(
         work_dir=a.work, min_interval=a.interval, contact=a.contact, persons=not a.no_persons, cards=a.cards,
         renewal=not a.no_renewal, revalidate=a.revalidate, only_persons=a.only_persons, limit=a.limit,
-        dry_run=a.dry_run, max_minutes=a.max_minutes,
+        dry_run=a.dry_run, max_minutes=a.max_minutes, fresh=a.fresh, accept_index=a.accept_index,
     ))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 1 if summary.get("stopped") else 0

@@ -27,7 +27,11 @@ on:
         type: boolean
         default: false
       fresh:
-        description: "Allow starting from nothing when there is no snapshot yet"
+        description: "Allow a first full crawl: no snapshot yet, and more than 500 files to download"
+        type: boolean
+        default: false
+      accept_index:
+        description: "Act on an index that changed more than the guard allows (after checking it)"
         type: boolean
         default: false
 
@@ -75,9 +79,14 @@ jobs:
         run: uv run --no-dev aozora-zim snapshot pull $ALLOW_EMPTY
 
       - name: Sync
+        env:
+          FRESH: ${{ inputs.fresh }}
+          ACCEPT_INDEX: ${{ inputs.accept_index }}
         run: |
           args=(--revalidate "$REVALIDATE" --max-minutes "$MAX_MINUTES")
           if [ -n "$PERSONS" ]; then args+=(--only-persons "$PERSONS"); fi
+          if [ "$FRESH" = true ]; then args+=(--fresh); fi
+          if [ "$ACCEPT_INDEX" = true ]; then args+=(--accept-index); fi
           status=0
           uv run --no-dev aozora-zim sync "${args[@]}" > sync.json || status=$?
           {

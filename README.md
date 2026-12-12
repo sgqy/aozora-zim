@@ -65,7 +65,7 @@ kiwix-serve 会一直开着启动时读到的 ZIM。之后就算 `out/` 里的�
 
 | 命令 | 作用 | 常用选项 |
 |---|---|---|
-| `sync` | 核对索引，抓取新增、变化或缺失的文件 | `--revalidate` 复查比例，`--max-minutes` 时间上限，`--only-persons`，`--cards` 同时抓图书卡片，`--dry-run` |
+| `sync` | 核对索引，抓取新增、变化或缺失的文件 | `--revalidate` 复查比例，`--max-minutes` 时间上限，`--only-persons`，`--cards` 同时抓图书卡片，`--dry-run`，`--fresh` 允许大批下载，`--accept-index` 采用变化过大的索引 |
 | `build` | 从镜像生成 ZIM 和构建报告 | `--publisher` 发布者名，`--date`，`--include-copyrighted`（仅私人使用），`--no-fulltext` |
 | `check` | 用 Docker 里的 zimcheck 检查 ZIM | |
 | `serve` | 用 Docker 里的 kiwix-serve 打开 `out/` 下的 ZIM | `--port`，`--stop` |

@@ -6,11 +6,27 @@ import httpx
 import pytest
 
 from aozora_zim import fetcher
-from aozora_zim.fetcher import FetchError, PoliteClient, ServerTrouble
+from aozora_zim.fetcher import Disallowed, FetchError, PoliteClient, Refused, RobotsUnavailable, ServerTrouble
 
 
-def client(handler, **kw) -> PoliteClient:
-    return PoliteClient("test-agent", transport=httpx.MockTransport(handler), **kw)
+def without_robots(handler) -> httpx.MockTransport:
+    """A mock server whose robots.txt is missing (404): every URL is allowed."""
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404) if request.url.path == "/robots.txt" else handler(request)
+
+    return httpx.MockTransport(serve)
+
+
+def client(handler, robots: str | None = None, **kw) -> PoliteClient:
+    """A client against a mock server. robots.txt is missing unless ``robots`` gives its text."""
+    if robots is None:
+        return PoliteClient("test-agent", transport=without_robots(handler), **kw)
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=robots) if request.url.path == "/robots.txt" else handler(request)
+
+    return PoliteClient("test-agent", transport=httpx.MockTransport(serve), **kw)
 
 
 def test_requests_are_spaced_and_conditional():
@@ -91,3 +107,89 @@ def test_user_agent_names_who_runs_the_crawl(monkeypatch):
     assert user_agent().endswith(" contact: https://example.org/env")
     assert user_agent("https://example.org/arg").endswith(" contact: https://example.org/arg")
     assert user_agent().startswith("aozora-zim/") and user_agent().count("contact:") == 1
+
+
+def test_robots_txt_is_read_once_per_host_and_obeyed():
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.url.host}{request.url.path}")
+        if request.url.path == "/robots.txt":
+            if request.url.host == "a.test":
+                return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
+            return httpx.Response(404)  # no robots.txt: everything is allowed
+        return httpx.Response(200, content=b"<html>")
+
+    c = PoliteClient("test-agent", min_interval=0, transport=httpx.MockTransport(handler))
+    c.fetch("https://a.test/open.html")
+    with pytest.raises(Disallowed):
+        c.fetch("https://a.test/private/x.html")
+    c.fetch("https://b.test/private/x.html")
+    c.fetch("https://a.test/open2.html")
+    assert asked == ["a.test/robots.txt", "a.test/open.html", "b.test/robots.txt", "b.test/private/x.html",
+                     "a.test/open2.html"]
+
+
+def test_unreachable_robots_txt_closes_the_host(monkeypatch):
+    monkeypatch.setattr(fetcher, "_retry_after", lambda resp: 0.0)
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(503)
+
+    c = PoliteClient("test-agent", min_interval=0, max_retries=1, transport=httpx.MockTransport(handler))
+    with pytest.raises(RobotsUnavailable):
+        c.fetch("https://a.test/page.html")
+    assert asked == ["/robots.txt", "/robots.txt"]  # the page itself is never asked for
+
+
+def test_crawl_delay_and_request_rate_slow_us_down():
+    for rules, expected in (
+        ("User-agent: *\nCrawl-delay: 3\n", 3.0),
+        ("User-agent: test-agent\nRequest-rate: 1/5\n", 5.0),
+        ("User-agent: somebot\nCrawl-delay: 30\n", 0.5),  # for another crawler
+    ):
+        c = client(lambda request: httpx.Response(200), robots=rules, min_interval=0.5)
+        c.rules("https://example.test/")
+        assert c.min_interval == expected
+
+
+def test_redirects_are_paced_and_stay_on_the_site():
+    starts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        starts.append((time.monotonic(), str(request.url)))
+        if request.url.path == "/old.html":
+            return httpx.Response(301, headers={"Location": "/new.html"})
+        if request.url.path == "/away.html":
+            return httpx.Response(302, headers={"Location": "https://elsewhere.test/page.html"})
+        return httpx.Response(200, content=b"<html>")
+
+    c = client(handler, min_interval=0.2, hosts=["example.test"])
+    res = c.fetch("https://example.test/old.html")
+    assert (res.status, res.url, res.redirects) == (200, "https://example.test/new.html", 1)
+    assert starts[1][0] - starts[0][0] >= 0.2  # the second hop waited its turn
+    res = c.fetch("https://example.test/away.html")
+    assert (res.status, res.location) == (302, "https://elsewhere.test/page.html")
+    assert not any("elsewhere" in url for _, url in starts)
+
+
+def test_refusals_in_a_row_stop_asking_the_host():
+    answers = iter([403, 200, 403, 403, 404, 403])
+    c = client(lambda request: httpx.Response(next(answers)), min_interval=0)
+    assert [c.fetch(f"https://example.test/{i}").status for i in range(5)] == [403, 200, 403, 403, 404]
+    with pytest.raises(Refused):
+        c.fetch("https://example.test/5")  # the 3rd refusal since the last success
+
+
+def test_trouble_on_one_host_does_not_stop_another(monkeypatch):
+    monkeypatch.setattr(fetcher, "_retry_after", lambda resp: 0.0)
+    c = client(lambda request: httpx.Response(500 if request.url.host == "down.test" else 200),
+               min_interval=0, max_retries=1, max_failures_in_row=3)
+    with pytest.raises(FetchError):
+        c.fetch("https://down.test/a")
+    assert c.fetch("https://up.test/a").status == 200
+    with pytest.raises(ServerTrouble) as info:
+        c.fetch("https://down.test/b")
+    assert info.value.host == "down.test"
