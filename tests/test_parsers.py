@@ -1,0 +1,182 @@
+import io
+import zipfile
+from pathlib import Path
+
+from aozora_zim import gaiji, kana
+from aozora_zim.aozoratext import convert_text_zip
+from aozora_zim.catalog import (
+    cc_license,
+    colophon_dates,
+    colophon_lag,
+    parse_card_page,
+    parse_person_page,
+    parse_top,
+    parse_whatsnew,
+)
+from aozora_zim.convert import convert_work_html
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def read(name: str) -> str:
+    return (FIX / name).read_text(encoding="utf-8")
+
+
+# gaiji -----------------------------------------------------------------------
+def test_jisx0213_planes_and_sequences():
+    assert gaiji.jisx0213(2, 86, 78) == "䕃"
+    assert gaiji.jisx0213(1, 4, 87) == "か゚"  # two code points
+    assert gaiji.jisx0213(2, 1, 1) == "\U00020089"  # outside the BMP
+    assert gaiji.jisx0213(3, 1, 1) is None
+
+
+def test_gaiji_from_img_and_note():
+    assert gaiji.from_img_src("../../../gaiji/1-92/1-92-39.png") == "蹰"
+    assert gaiji.from_img_src("fig1234_01.png") is None
+    assert gaiji.from_img_src("../../../gaiji0213/149/2_88_74.gif") == gaiji.jisx0213(2, 88, 74)
+    assert gaiji.from_note("「てへん＋劣」、第3水準1-84-77") == "挘"
+    assert gaiji.from_note("「口＋世」、U+546D、ページ数-行数") == "呭"
+    assert gaiji.from_note("「底本では」、78-12") is None
+
+
+# kana ------------------------------------------------------------------------
+def test_kana_rows_and_letters():
+    assert kana.row_of("なつめ") == ("na", "な行")
+    assert kana.row_of("ゔぇるぬ") == ("a", "あ行")
+    assert kana.row_of("ガリバー") == ("ka", "か行")
+    assert kana.row_of("abc") == kana.OTHER
+    assert kana.letter_slug("がっこう") == ("ka", "か")
+    assert kana.letter_slug("ぴあの") == ("hi", "ひ")
+
+
+# index pages -----------------------------------------------------------------
+def test_top_page_counts():
+    top = parse_top(read("top.html"))
+    assert (top.total, top.public_domain, top.copyrighted) == (17840, 17352, 488)
+    assert top.latest == "08月20日"
+    renewal = parse_top(read("top_renewal.html"))
+    assert renewal.total == 17840 and renewal.latest == "2026-08-20"
+
+
+def test_whatsnew():
+    entries = parse_whatsnew(read("whatsnew1.html"))
+    assert len(entries) == 50
+    assert (entries[0].date, entries[0].person_id, entries[0].work_id, entries[0].title) == (
+        "2026-08-20", 1569, 61517, "ホノルル")
+
+
+def test_person_page():
+    person = parse_person_page(read("person148.html"))
+    bio = person["fields"]["人物について"]
+    assert bio["text"].startswith("慶応3年1月5日")
+    assert "wikipedia" in bio["wikipedia"] and bio["wikipedia_title"] == "夏目漱石"
+    assert 789 in person["published_work_ids"]
+
+
+def test_person_cell_with_only_a_wikipedia_link():
+    cell = (
+        '<tr><td class="header">人物について：</td><td><a href="http://ja.wikipedia.org/" target="_blank">'
+        '<img src="../images/wikipedia_logo_rounded.png" alt="wikipediaアイコン"></a>「<a href="http://ja.wikipedia.org/wiki/'
+        '%E3%83%9D%E3%82%BF%E3%83%BC" target="_blank">ビアトリクス・ポター</a>」</td></tr>'
+    )
+    bio = parse_person_page(cell)["fields"]["人物について"]
+    assert bio["text"] == "" and bio["wikipedia_title"] == "ビアトリクス・ポター"
+
+
+def test_card_page():
+    card = parse_card_page(read("card789.html"))
+    assert card["fields"]["作品について"]["text"].startswith("明治38（1905）年1月")
+    files = {f["href"].rsplit("/", 1)[-1]: f for f in card["files"]}
+    assert set(files) == {"789_ruby_5639.zip", "789.ebk", "789_14547.html"}
+    assert files["789_14547.html"]["last"] == "2018-02-05"
+
+
+def test_colophon_dates_ignore_source_dates():
+    text = "底本：「全集」筑摩書房<br />1997（平成9）年7月30日初版第1刷発行<br />2006年7月26日作成<br />2019年1月21日修正"
+    assert colophon_dates(text) == ["2006-07-26", "2019-01-21"]
+
+
+def test_cc_license_from_the_colophon():
+    potter = (
+        "底本：「Tale of Peter Rabbit」\n※この翻訳は「クリエイティブ・コモンズ 表示 2.1 日本 ライセンス」"
+        "（http://creativecommons.org/licenses/by/2.1/jp/）によって公開されています。\n翻訳者：大久保ゆう"
+    )
+    assert cc_license(potter) == ("by", "CC BY 2.1 JP")
+    assert cc_license("底本：…\nクリエイティブ・コモンズ 表示-非営利-継承 4.0 国際") == ("by-nc-sa", "CC BY-NC-SA")
+    assert cc_license("底本：…\nhttps://creativecommons.org/publicdomain/zero/1.0/") == ("cc0", "CC0 1.0")
+    assert cc_license("底本：「全集」筑摩書房\n2006年7月26日作成") is None
+
+
+def test_colophon_lag_tolerates_the_usual_gap_before_publication():
+    assert colophon_lag("2004-02-28", ["2004-02-27"]) is None  # made one day, up the next
+    assert colophon_lag("2013-01-02", ["2012-12-06"]) is None
+    assert colophon_lag("2002-08-26", ["2002-04-27"]) == 121
+    assert colophon_lag("2025-07-28", ["2028-07-28"]) == -1096  # a typo in the colophon (work 58564)
+    assert colophon_lag("2025-07-28", []) is None and colophon_lag(None, ["2025-07-28"]) is None
+
+
+# conversion ------------------------------------------------------------------
+def test_convert_xhtml():
+    raw = (FIX / "45630_23908.html").read_bytes()
+    conv = convert_work_html(raw, "https://www.aozora.gr.jp/cards/000081/files/45630_23908.html", lambda u: None)
+    assert conv.encoding == "cp932"
+    assert conv.stats["gaiji_mapped"] == 1 and conv.stats["decode_errors"] == 0
+    assert '<span class="gaiji"' in conv.body_html and "䕃" in conv.body_html
+    assert "<img" not in conv.body_html and "<script" not in conv.body_html
+    assert conv.colophon_dates == ["2006-07-26", "2019-01-21"]
+    assert "青空文庫作成ファイル" in conv.colophon_html
+    assert "野原ノ松ノ林ノ䕃ノ" in conv.plain  # gaiji is part of the searchable text
+    assert "ママ" not in conv.plain  # notes are not indexed
+
+
+def test_convert_rewrites_physical_styles_and_links():
+    page = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body>'
+        '<div class="main_text"><div class="jisage_2" style="margin-left: 2em">字下げ</div>'
+        '<a href="../../000148/card789.html">猫</a> <a href="fig.png"><img src="fig.png" alt="（図）" /></a>'
+        "</div></body></html>"
+    ).encode("cp932")
+    conv = convert_work_html(page, "https://www.aozora.gr.jp/cards/000081/files/1_2.html",
+                             lambda u: "../book/789" if u.endswith("card789.html") else None)
+    assert "margin-inline-start: 2em" in conv.body_html
+    assert 'href="../book/789"' in conv.body_html
+    assert "［図版省略］" in conv.body_html and "fig.png" not in conv.body_html
+
+
+def test_text_zip_conversion():
+    text = (
+        "銀河の話\r\n宮沢賢治\r\n\r\n"
+        "-------------------------------------------------------\r\n【テキスト中に現れる記号について】\r\n"
+        "《》：ルビ\r\n-------------------------------------------------------\r\n\r\n"
+        "一番｜獰悪《どうあく》な種族で、林※［＃「てへん＋劣」、第3水準1-84-77］の中。\r\n"
+        "［＃改ページ］\r\n\r\n底本：「全集」\r\n2005年1月1日作成\r\n"
+    ).encode("cp932")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("x.txt", text)
+    conv = convert_text_zip(buf.getvalue())
+    assert conv.title == "銀河の話"
+    assert "<ruby><rb>獰悪</rb><rp>（</rp><rt>どうあく</rt>" in conv.body_html
+    assert "挘" in conv.body_html and conv.stats["gaiji_mapped"] == 1
+    assert '<hr class="pagebreak" />' in conv.body_html
+    assert "記号について" not in conv.body_html
+    assert conv.colophon_dates == ["2005-01-01"]
+    assert "一番獰悪な種族で、林挘の中。" in conv.plain
+
+
+def test_text_zip_layout_notes():
+    text = (
+        "ねこのはなし\r\n\r\n"
+        "［＃ここから２字下げ］\r\nネコちゃんぬくぬく\r\n［＃ここで字下げ終わり］\r\n"
+        "［＃地から２字上げ］古い歌より\r\n［＃３字下げ］一\r\n"
+        "おおきな　ねこ［＃「ねこ」に傍点］です。\r\n［＃本文終わり］\r\n\r\n底本：「Tale」\r\n"
+    ).encode("cp932")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("x.txt", text)
+    body = convert_text_zip(buf.getvalue()).body_html
+    assert '<div class="jisage_2" style="margin-inline-start: 2em">\nネコちゃんぬくぬく<br />\n</div>' in body
+    assert '<div class="chitsuki_2" style="text-align: end; margin-inline-end: 2em">古い歌より</div>' in body
+    assert '<div class="jisage_3" style="margin-inline-start: 3em">一</div>' in body
+    assert '<em class="sesame_dot">ねこ</em>です。' in body
+    assert "傍点" not in body and "本文終わり" not in body and "［＃" not in body

@@ -1,0 +1,33 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "1"  # uv.lock must match pyproject.toml
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - run: uv sync
+      - name: Tests (no network; one of them builds a small ZIM)
+        run: uv run pytest -q
+        env:
+          AOZORA_ZIM_TEST_OUT: ${{ runner.temp }}/zim
+      - name: zimcheck the small ZIM
+        run: uv run aozora-zim check "$RUNNER_TEMP/zim/aozorabunko_ja_all_nopic_2026-12.zim"

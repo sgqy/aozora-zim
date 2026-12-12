@@ -1,0 +1,13 @@
+# crawl mirror, state and outputs
+/work/
+/out/
+*.zim
+*.report.json
+# the 2023 scripts, kept locally for reference only
+/legacy/
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+book-*.html

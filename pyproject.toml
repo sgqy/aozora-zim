@@ -1,0 +1,38 @@
+[project]
+name = "aozora-zim"
+version = "0.1.0"
+description = "青空文庫を温和にミラーし、テキストのみの Kiwix 用 ZIM を作る（非公式）"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["aozora-bunko", "kiwix", "zim", "offline", "japanese-literature"]
+classifiers = [
+    "Natural Language :: Japanese",
+    "Programming Language :: Python :: 3",
+    "Topic :: Text Processing :: Markup :: HTML",
+]
+dependencies = [
+    "httpx>=0.27",
+    "lxml>=5.2",
+    "libzim>=3.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/sgqy/aozora-zim"
+
+[project.scripts]
+aozora-zim = "aozora_zim.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aozora_zim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

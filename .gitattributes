@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# files from Aozora Bunko keep their bytes (Shift_JIS, CRLF)
+tests/fixtures/** -text
+*.zip binary
+*.zim binary

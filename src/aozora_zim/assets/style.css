@@ -1,0 +1,140 @@
+/* aozora-zim: styles for the reading pages and navigation.
+   Class names in the work text come from Aozora's XHTML (注記) conventions.
+   Physical margins in the source are rewritten to logical ones, so the same
+   rules work in horizontal and vertical (縦書き) mode. */
+
+:root {
+  --font-scale: 1;
+  --fg: #222;
+  --bg: #fbfbf8;
+  --muted: #666;
+  --accent: #1d5fa8;
+  --line: #ddd;
+  --panel: #f1f4f8;
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Noto Serif CJK JP", "Source Han Serif JP", serif;
+  --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #ddd; --bg: #1b1c1e; --muted: #999; --accent: #8cb8ec; --line: #3a3b3e; --panel: #26282b; }
+}
+html { background: var(--bg); color: var(--fg); }
+body { margin: 0; font-family: var(--sans); line-height: 1.7; font-size: calc(100% * var(--font-scale)); }
+a { color: var(--accent); }
+main, article.book { max-width: 46em; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+
+/* header / footer */
+header.site { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .5rem 1.25rem;
+  border-bottom: 1px solid var(--line); font-size: .9rem; background: var(--panel); }
+header.site .crumbs { flex: 1 1 auto; }
+header.site .home { font-weight: bold; text-decoration: none; }
+header.site .sep { color: var(--muted); margin: 0 .2em; }
+header.site nav.global a { margin-inline-start: .9em; text-decoration: none; }
+#reader-tools { display: flex; gap: .3rem; }
+#reader-tools button { font: inherit; font-size: .85rem; padding: .15rem .55rem; border: 1px solid var(--line);
+  border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
+#reader-tools button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; padding: 1rem 1.25rem; text-align: center; }
+
+/* navigation pages */
+h1 small { font-size: .55em; color: var(--muted); font-weight: normal; }
+.lead { font-size: 1.05rem; }
+.hint, .yomi, .count, .by { color: var(--muted); }
+.yomi { font-size: .85em; margin-inline-start: .5em; }
+.count::before { content: "（"; } .count::after { content: "）"; }
+.grid { display: flex; flex-wrap: wrap; gap: .35rem; }
+.grid a { display: inline-block; min-width: 2.2em; text-align: center; padding: .3rem .5rem; border: 1px solid var(--line);
+  border-radius: .3rem; text-decoration: none; background: var(--panel); }
+.grid.rows a { min-width: 3.5em; }
+ol.works, ul.people { padding-inline-start: 1.4em; }
+ol.works li, ul.people li { margin: .2em 0; }
+.sub { margin-inline-start: .4em; }
+.by::before { content: "— "; }
+.tag { font-size: .72em; color: var(--muted); border: 1px solid var(--line); border-radius: .25em; padding: 0 .3em; margin-inline-start: .4em; white-space: nowrap; }
+.tag.ext { color: #a35a00; border-color: #e3c08f; }
+table.facts, table.card { border-collapse: collapse; margin: .5rem 0 1rem; }
+table.facts th, table.card th { text-align: start; vertical-align: top; color: var(--muted); font-weight: normal; padding: .2rem 1rem .2rem 0; white-space: nowrap; }
+table.facts td, table.card td { padding: .2rem 0; }
+.bio p { margin: .4em 0; }
+
+/* reading page */
+body.reading article.book { font-family: var(--serif); font-size: 1.08rem; line-height: 1.95; }
+html.gothic body.reading article.book { font-family: var(--sans); }
+article.book .metadata { margin: 1.2rem 0 1rem; }
+article.book h1.title { font-size: 1.7rem; margin: 0 0 .3rem; line-height: 1.4; }
+article.book h2.author, article.book h2.translator, article.book h2.editor, article.book h2.henyaku,
+article.book h2.original_title, article.book h2.subtitle, article.book h2.original_subtitle { font-size: 1.1rem; font-weight: normal; margin: .2rem 0; }
+details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0; background: var(--panel); }
+details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
+pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
+nav.toc ol { margin: .4rem 0; padding-inline-start: 1.2em; }
+nav.toc li.lv2 { margin-inline-start: 1.2em; }
+nav.toc li.lv3 { margin-inline-start: 2.4em; font-size: .95em; }
+.main_text { margin: 1.5rem 0; }
+.bibliographical_information, .notation_notes, aside.conversion { font-family: var(--sans); font-size: .85rem; color: var(--muted); }
+aside.conversion { margin-top: 1.5rem; border-top: 1px dashed var(--line); padding-top: .5rem; }
+aside.conversion h2 { font-size: .9rem; margin: .2rem 0; }
+.notice { padding: .8rem 1rem; border: 1px solid #e3c08f; border-radius: .4rem; background: rgba(227, 192, 143, .15); }
+
+/* Aozora notation (注記) */
+ruby rt { font-size: .5em; }
+.notes { font-size: .75em; color: var(--muted); }
+.gaiji, .gaiji-missing { font-style: normal; }
+.gaiji-missing { color: #a35a00; }
+.omitted-image { font-family: var(--sans); font-size: .8em; color: var(--muted); border: 1px dashed var(--line); padding: 0 .3em; }
+.o-midashi, .dogyo-o-midashi, .mado-o-midashi { font-size: 1.35em; }
+.naka-midashi, .dogyo-naka-midashi, .mado-naka-midashi { font-size: 1.15em; }
+.ko-midashi, .dogyo-ko-midashi, .mado-ko-midashi { font-size: 1.05em; }
+.main_text h3, .main_text h4, .main_text h5 { line-height: 1.6; margin: 1.4em 0 .8em; }
+.dogyo-o-midashi, .dogyo-naka-midashi, .dogyo-ko-midashi { display: inline; }
+.mado-o-midashi, .mado-naka-midashi, .mado-ko-midashi { float: inline-start; margin-inline-end: 1em; }
+.jisage_1 { margin-inline-start: 1em; } .jisage_2 { margin-inline-start: 2em; } .jisage_3 { margin-inline-start: 3em; }
+.jisage_4 { margin-inline-start: 4em; } .jisage_5 { margin-inline-start: 5em; } .jisage_6 { margin-inline-start: 6em; }
+.jisage_7 { margin-inline-start: 7em; } .jisage_8 { margin-inline-start: 8em; } .jisage_9 { margin-inline-start: 9em; }
+.jisage_10 { margin-inline-start: 10em; }
+[class^="chitsuki_"], [class*=" chitsuki_"] { text-align: end; }
+.chitsuki_1 { margin-inline-end: 1em; } .chitsuki_2 { margin-inline-end: 2em; } .chitsuki_3 { margin-inline-end: 3em; }
+.chitsuki_4 { margin-inline-end: 4em; } .chitsuki_5 { margin-inline-end: 5em; }
+.futoji { font-weight: bold; }
+.shatai { font-style: italic; }
+.dai1 { font-size: 1.2em; } .dai2 { font-size: 1.44em; } .dai3 { font-size: 1.73em; }
+.sho1 { font-size: .83em; } .sho2 { font-size: .69em; } .sho3 { font-size: .58em; }
+.subscript, .kaeriten { font-size: .7em; vertical-align: sub; }
+.superscript, .okurigana { font-size: .7em; vertical-align: super; }
+.keigakomi { border: 1px solid currentColor; padding: .2em .4em; }
+.warichu, .warigaki { font-size: .75em; }
+.caption { font-size: .85em; color: var(--muted); }
+.tatechuyoko { text-combine-upright: all; }
+.yokogumi { writing-mode: horizontal-tb; }
+.sesame_dot { text-emphasis-style: sesame; -webkit-text-emphasis-style: sesame; }
+.white_sesame_dot { text-emphasis-style: open sesame; -webkit-text-emphasis-style: open sesame; }
+.black_circle { text-emphasis-style: filled circle; -webkit-text-emphasis-style: filled circle; }
+.white_circle { text-emphasis-style: open circle; -webkit-text-emphasis-style: open circle; }
+.black_up-pointing_triangle { text-emphasis-style: filled triangle; -webkit-text-emphasis-style: filled triangle; }
+.white_up-pointing_triangle { text-emphasis-style: open triangle; -webkit-text-emphasis-style: open triangle; }
+.bullseye { text-emphasis-style: "◎"; -webkit-text-emphasis-style: "◎"; }
+.fisheye { text-emphasis-style: "◉"; -webkit-text-emphasis-style: "◉"; }
+.saltire { text-emphasis-style: "×"; -webkit-text-emphasis-style: "×"; }
+[class$="_after"] { text-emphasis-position: under left; -webkit-text-emphasis-position: under left; }
+.underline_solid { text-decoration: underline solid; }
+.underline_double { text-decoration: underline double; }
+.underline_dotted { text-decoration: underline dotted; }
+.underline_dashed { text-decoration: underline dashed; }
+.underline_wave { text-decoration: underline wavy; }
+.overline_solid { text-decoration: overline solid; }
+.overline_double { text-decoration: overline double; }
+.overline_dotted { text-decoration: overline dotted; }
+.overline_dashed { text-decoration: overline dashed; }
+.overline_wave { text-decoration: overline wavy; }
+
+/* vertical writing (縦書き), switched on by reader.js */
+/* The box is as wide as the page and scrolls sideways; its own start is the right edge.
+   Without a width it would grow to the length of the whole text. */
+html.tategaki body.reading .main_text {
+  writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl;
+  width: 100%; height: calc(100vh - 2rem); box-sizing: border-box;
+  overflow-x: auto; overflow-y: hidden; padding: 1rem .5rem;
+  line-height: 1.9; text-orientation: mixed;
+}
+html.tategaki body.reading article.book { max-width: none; }
+html.tategaki [class*="underline_"] { text-underline-position: right; }
+html.tategaki ruby rt { font-size: .5em; }
