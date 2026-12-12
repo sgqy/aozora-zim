@@ -6,6 +6,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -342,7 +343,10 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int
 
         done = 0
         t0 = time.monotonic()
-        with ProcessPoolExecutor(max_workers=opts.workers, initializer=_init_worker, initargs=(worker_ctx,)) as pool:
+        # libzim's writer threads are running by now: a forked child could inherit a held lock and hang
+        method = "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
+        with ProcessPoolExecutor(max_workers=opts.workers, mp_context=multiprocessing.get_context(method),
+                                 initializer=_init_worker, initargs=(worker_ctx,)) as pool:
             kinds = {wid: kind for wid, kind, _, _ in jobs}
             for wid, conv, error in pool.map(_convert, jobs, chunksize=8):
                 w = catalog.works[wid]
