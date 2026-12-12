@@ -1,24 +1,46 @@
 /* aozora-zim: styles for the reading pages and navigation.
    Class names in the work text come from Aozora's XHTML (注記) conventions.
    Physical margins in the source are rewritten to logical ones, so the same
-   rules work in horizontal and vertical (縦書き) mode. */
+   rules work in horizontal and vertical (縦書き) mode.
+
+   Without scripts every page reads horizontally with the static rules below.
+   reader.js adds classes to <html> that switch on the rest: az-tate (vertical
+   writing) and az-gothic (gothic typeface), plus the --font-scale property. */
+
+/* The pages are always set as Japanese, whatever language the reader app or
+   the system uses (lang="ja" is on <html> and <body>). Each stack lists the
+   common Japanese fonts of macOS and iOS, Windows, and Linux, and ends with
+   the generic family, which the browser resolves for lang="ja"; Android has
+   no named Japanese fonts and always takes this last step (Noto CJK JP).
+   Never system-ui or similar: they follow the system language and can pick
+   a Chinese font, which draws kanji and punctuation in Chinese forms. */
+
+/* Yu Gothic on Windows: its Regular face is too thin on screen, so the stack
+   asks for Medium. Asked for by name, Medium has no bold, and the browser
+   thickens it for bold text. "AZ Yu Gothic" takes Medium for normal text and
+   the real Bold face for bold. local() reads installed fonts only; where it
+   finds nothing, the next family in the stack applies. */
+@font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Medium"), local("YuGothic-Medium"); font-weight: normal; }
+@font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Bold"), local("YuGothic-Bold"); font-weight: bold; }
 
 :root {
-  --font-scale: 1;
+  color-scheme: light dark;
   --fg: #222;
   --bg: #fbfbf8;
   --muted: #666;
   --accent: #1d5fa8;
   --line: #ddd;
   --panel: #f1f4f8;
-  --serif: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Noto Serif CJK JP", "Source Han Serif JP", serif;
-  --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --serif: "Hiragino Mincho ProN", "YuMincho", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP",
+    "Source Han Serif JP", "IPAexMincho", "MS PMincho", serif;
+  --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "YuGothic", "AZ Yu Gothic", "Yu Gothic Medium", "Yu Gothic", "Meiryo",
+    "Noto Sans JP", "Noto Sans CJK JP", "Source Han Sans JP", "IPAexGothic", "MS PGothic", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #ddd; --bg: #1b1c1e; --muted: #999; --accent: #8cb8ec; --line: #3a3b3e; --panel: #26282b; }
 }
 html { background: var(--bg); color: var(--fg); }
-body { margin: 0; font-family: var(--sans); line-height: 1.7; font-size: calc(100% * var(--font-scale)); }
+body { margin: 0; font-family: var(--sans); line-height: 1.7; }
 a { color: var(--accent); }
 main, article.book { max-width: 46em; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 
@@ -29,10 +51,6 @@ header.site .crumbs { flex: 1 1 auto; }
 header.site .home { font-weight: bold; text-decoration: none; }
 header.site .sep { color: var(--muted); margin: 0 .2em; }
 header.site nav.global a { margin-inline-start: .9em; text-decoration: none; }
-#reader-tools { display: flex; gap: .3rem; }
-#reader-tools button { font: inherit; font-size: .85rem; padding: .15rem .55rem; border: 1px solid var(--line);
-  border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
-#reader-tools button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; padding: 1rem 1.25rem; text-align: center; }
 
 /* navigation pages */
@@ -55,24 +73,25 @@ table.facts, table.card { border-collapse: collapse; margin: .5rem 0 1rem; }
 table.facts th, table.card th { text-align: start; vertical-align: top; color: var(--muted); font-weight: normal; padding: .2rem 1rem .2rem 0; white-space: nowrap; }
 table.facts td, table.card td { padding: .2rem 0; }
 .bio p { margin: .4em 0; }
-
-/* reading page */
-body.reading article.book { font-family: var(--serif); font-size: 1.08rem; line-height: 1.95; }
-html.gothic body.reading article.book { font-family: var(--sans); }
-article.book .metadata { margin: 1.2rem 0 1rem; }
-article.book h1.title { font-size: 1.7rem; margin: 0 0 .3rem; line-height: 1.4; }
-article.book h2.author, article.book h2.translator, article.book h2.editor, article.book h2.henyaku,
-article.book h2.original_title, article.book h2.subtitle, article.book h2.original_subtitle { font-size: 1.1rem; font-weight: normal; margin: .2rem 0; }
 details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0; background: var(--panel); }
 details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
 pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
+
+/* reading page: sizes inside the article are in em, so the text size
+   setting (--font-scale) scales all of it */
+body.reading article.book { font-family: var(--serif); font-size: calc(1.08rem * var(--font-scale, 1)); line-height: 1.95; line-break: strict; }
+article.book .metadata { margin: 1.2rem 0 1rem; }
+article.book h1.title { font-size: 1.57em; margin: 0 0 .3rem; line-height: 1.4; }
+article.book h2.author, article.book h2.translator, article.book h2.editor, article.book h2.henyaku,
+article.book h2.original_title, article.book h2.subtitle, article.book h2.original_subtitle { font-size: 1.02em; font-weight: normal; margin: .2rem 0; }
+article.book details.card, article.book nav.toc { font-size: .83em; }
 nav.toc ol { margin: .4rem 0; padding-inline-start: 1.2em; }
 nav.toc li.lv2 { margin-inline-start: 1.2em; }
 nav.toc li.lv3 { margin-inline-start: 2.4em; font-size: .95em; }
-.main_text { margin: 1.5rem 0; }
-.bibliographical_information, .notation_notes, aside.conversion { font-family: var(--sans); font-size: .85rem; color: var(--muted); }
+.main_text { margin: 1.5rem 0; text-align: justify; }
+.bibliographical_information, .notation_notes, aside.conversion { font-family: var(--sans); font-size: .79em; color: var(--muted); }
 aside.conversion { margin-top: 1.5rem; border-top: 1px dashed var(--line); padding-top: .5rem; }
-aside.conversion h2 { font-size: .9rem; margin: .2rem 0; }
+aside.conversion h2 { font-size: 1.06em; margin: .2rem 0; }
 .notice { padding: .8rem 1rem; border: 1px solid #e3c08f; border-radius: .4rem; background: rgba(227, 192, 143, .15); }
 
 /* Aozora notation (注記) */
@@ -126,15 +145,65 @@ ruby rt { font-size: .5em; }
 .overline_dashed { text-decoration: overline dashed; }
 .overline_wave { text-decoration: overline wavy; }
 
-/* vertical writing (縦書き), switched on by reader.js */
-/* The box is as wide as the page and scrolls sideways; its own start is the right edge.
-   Without a width it would grow to the length of the whole text. */
-html.tategaki body.reading .main_text {
-  writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl;
-  width: 100%; height: calc(100vh - 2rem); box-sizing: border-box;
-  overflow-x: auto; overflow-y: hidden; padding: 1rem .5rem;
-  line-height: 1.9; text-orientation: mixed;
+/* ----------------------------------------------------------------------
+   Everything below exists only after reader.js has run.
+   ---------------------------------------------------------------------- */
+
+/* the toolbar in the header of a reading page */
+.az-tools { display: flex; margin-left: auto; }
+.az-tools button { font: inherit; font-size: .85rem; line-height: 1.4; margin: 0 0 0 .3rem; padding: .15rem .55rem;
+  border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
+.az-tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.az-tools button:disabled { opacity: .4; cursor: default; }
+
+/* gaiji: the note that names the original character opens on click, tap or hover */
+.gaiji[data-note] { cursor: help; text-decoration: underline dotted; text-decoration-color: var(--muted); }
+.az-note { position: fixed; z-index: 100; box-sizing: border-box; max-width: 22em; max-width: min(22em, calc(100vw - 1rem));
+  padding: .35em .65em; border: 1px solid var(--line); border-radius: .35em; background: var(--panel); color: var(--fg);
+  font-family: var(--sans); font-size: .85rem; line-height: 1.5; box-shadow: 0 .15em .6em rgba(0, 0, 0, .25); }
+
+/* gothic typeface for the work text */
+html.az-gothic body.reading article.book { font-family: var(--sans); }
+
+@media print {
+  .az-tools, .az-note { display: none; }
 }
-html.tategaki body.reading article.book { max-width: none; }
-html.tategaki [class*="underline_"] { text-underline-position: right; }
-html.tategaki ruby rt { font-size: .5em; }
+
+/* Vertical writing (縦書き), on screen only: a printout stays horizontal.
+   The page itself stops scrolling: the header stays on top and the article
+   fills the rest of the window. The article scrolls sideways and starts at
+   its right edge. The title, the table of contents, the text, the colophon,
+   the card and the footer all follow in one line of columns, as in a
+   printed book. */
+@media screen {
+  html.az-tate body.reading { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  html.az-tate body.reading > header.site { flex: none; }
+  html.az-tate body.reading > article.book {
+    flex: 1 1 auto; min-height: 0; max-width: none; margin: 0; padding: 1.25rem 1.5rem;
+    -webkit-writing-mode: vertical-rl; writing-mode: vertical-rl;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: none;
+  }
+  /* reader.js moves the footer to the end of the article; the Kiwix PWA
+     adds empty paragraphs at the end of <body> to scroll past its toolbar */
+  html.az-tate body.reading > footer.site, html.az-tate body.reading > p { display: none; }
+
+  /* In vertical-rl the block axis runs right to left: a block starts at its
+     right side and ends at its left side, and a line starts at the top. */
+  html.az-tate body.reading article.book .metadata { margin: 0 0 0 1rem; }
+  html.az-tate body.reading article.book h1.title { margin: 0 0 0 .3rem; }
+  html.az-tate body.reading article.book h2.author, html.az-tate body.reading article.book h2.translator,
+  html.az-tate body.reading article.book h2.editor, html.az-tate body.reading article.book h2.henyaku,
+  html.az-tate body.reading article.book h2.original_title, html.az-tate body.reading article.book h2.subtitle,
+  html.az-tate body.reading article.book h2.original_subtitle { margin: 0 .2rem; }
+  html.az-tate body.reading article.book details.card,
+  html.az-tate body.reading article.book nav.toc { margin: 0 .6rem; padding: .8rem .3rem; }
+  html.az-tate body.reading nav.toc ol { margin: 0 .4rem; padding: 0; list-style: none; }
+  html.az-tate body.reading table.card th { padding: 0 .2rem 1rem; }
+  html.az-tate body.reading table.card td { padding: 0 .2rem; }
+  html.az-tate body.reading .main_text { margin: 0 1.5rem; line-height: 1.9; }
+  html.az-tate body.reading .main_text h3, html.az-tate body.reading .main_text h4,
+  html.az-tate body.reading .main_text h5 { margin: 0 1.4em 0 .8em; }
+  html.az-tate body.reading aside.conversion { margin: 0 1.5rem 0 0; border-top: 0; border-right: 1px dashed var(--line); padding: 0 .5rem 0 0; }
+  html.az-tate body.reading article.book footer.site { margin: 0 1.5rem 0 0; border-top: 0; border-right: 1px solid var(--line); padding: 0 1rem 0 0; text-align: start; }
+  html.az-tate body.reading [class*="underline_"] { text-underline-position: right; }
+}

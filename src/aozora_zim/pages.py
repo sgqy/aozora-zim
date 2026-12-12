@@ -82,12 +82,14 @@ def layout(title: str, body: str, depth: int, body_class: str = "") -> str:
         f"<title>{esc(title)}</title>"
         f'<link rel="icon" href="{up}_/icon.png" type="image/png">'
         f'<link rel="stylesheet" href="{up}_/style.css">'
-        f'<script src="{up}_/reader.js" defer></script>'
-        f'</head><body class="{body_class}">{body}</body></html>'
+        # Not deferred: it sets the reader's classes before the page is drawn (see reader.js).
+        f'<script src="{up}_/reader.js"></script>'
+        # lang again on <body>: Kiwix JS in restricted mode drops the attributes of <html>.
+        f'</head><body lang="ja" class="{body_class}">{body}</body></html>'
     )
 
 
-def site_header(depth: int, crumbs: list[tuple[str, str | None]] = (), tools: bool = False) -> str:
+def site_header(depth: int, crumbs: list[tuple[str, str | None]] = ()) -> str:
     up = "../" * depth
     trail = "".join(
         f' <span class="sep">›</span> <a href="{href}">{esc(label)}</a>' if href else f' <span class="sep">›</span> <span>{esc(label)}</span>'
@@ -97,8 +99,7 @@ def site_header(depth: int, crumbs: list[tuple[str, str | None]] = (), tools: bo
         f'<nav class="global"><a href="{up}authors/a">作家別</a><a href="{up}titles/a">作品別</a>'
         f'<a href="{up}new">新着</a><a href="{up}about">この ZIM について</a></nav>'
     )
-    tool_box = '<div id="reader-tools" hidden></div>' if tools else ""
-    return f'<header class="site"><div class="crumbs"><a href="{up}index" class="home">青空文庫</a>{trail}</div>{nav}{tool_box}</header>'
+    return f'<header class="site"><div class="crumbs"><a href="{up}index" class="home">青空文庫</a>{trail}</div>{nav}</header>'
 
 
 def work_item(site: Site, w: Work, depth: int, with_author: bool = False, role: str | None = None) -> str:
@@ -346,14 +347,14 @@ def book_page(site: Site, w: Work, kind: str, conv: Converted) -> str:
     authors = site.authors_of(w)
     crumbs = [(p.display_name, f"../person/{p.id}") for p in authors[:2]] + [(w.title, None)]
     body = (
-        site_header(1, crumbs, tools=True)
+        site_header(1, crumbs)
         + '<article class="book">'
         + (conv.head_html or f'<div class="metadata"><h1 class="title">{esc(w.title)}</h1></div>')
-        + f'<details class="card"><summary>図書カード</summary><table class="card">{_card_rows(site, w)}</table></details>'
         + _toc_html(conv.toc)
         + conv.body_html
         + conv.colophon_html
         + conv.notes_html
+        + f'<details class="card"><summary>図書カード</summary><table class="card">{_card_rows(site, w)}</table></details>'
         + conversion_note(w, kind, conv, site.licenses.get(w.id))
         + "</article>"
         + footer(1)
@@ -411,8 +412,15 @@ Kiwix 用の ZIM ファイルにまとめたものです。青空文庫の公式
 <ul>
 <li>作品ごとに、読むためのテキストを一つだけ収録します。青空文庫の XHTML 版があればそれを使い、なければテキスト版（zip 内の .txt）を HTML に変換します。</li>
 <li>zip・エキスパンドブック・PDF などのバイナリ形式は収録しません。挿絵などの図版も省略し、位置に［図版省略］と示しています。</li>
-<li>Shift_JIS のファイルは UTF-8 に変換しました。JIS X 0213 の外字画像は対応する文字に置き換え、元の説明文はマウスを重ねると表示されます。</li>
+<li>Shift_JIS のファイルは UTF-8 に変換しました。JIS X 0213 の外字画像は対応する文字に置き換えました。元の説明文は、その文字をクリック（タップ）すると表示されます。スクリプトが動かない閲覧ソフトでは、マウスを重ねると表示されることがあります。</li>
 <li>本文の字句、底本・入力者・校正者・作成日などの記載事項、「青空文庫作成ファイル」の注記は変更していません。各ページ末尾の「この版について」に変換の内容を記しています。</li>
+</ul>
+
+<h2>表示の切り替え</h2>
+<ul>
+<li>作品のページ上部のボタンで、縦書きと横書き、明朝体とゴシック体、文字の大きさを切り替えられます。設定はほかの作品のページにも引き継がれます（閲覧ソフトによっては、終了すると元に戻ります）。</li>
+<li>縦書きでは、マウスのホイール、矢印キー、PageUp・PageDown、スペースキーで読み進められます。Home・End キーで最初と最後に移動します。</li>
+<li>スクリプトが動かない閲覧ソフトでは、ボタンは表示されず、横書きで表示されます。</li>
 </ul>
 
 <h2>利用条件</h2>
