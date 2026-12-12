@@ -258,14 +258,16 @@ def cmd_convert(a: argparse.Namespace) -> int:
     mirror = Mirror(a.work / "mirror")
     catalog, _ = load_mirrored_catalog(mirror)
     w = catalog.works[a.work_id]
-    main = w.main_file()
-    if not main or not mirror.exists(main[1].url):
+    files = [(kind, str(mirror.path_for(ref.url)), ref.url) for kind, ref in w.files() if mirror.exists(ref.url)]
+    if not files:
         sys.exit("the mirror has no file of this work")
-    kind, ref = main
     b._init_worker({"listed": set(catalog.works), "persons": set(catalog.persons), "by_file": {}})
-    _, conv, error = b._convert((w.id, kind, str(mirror.path_for(ref.url)), ref.url))
-    if conv is None:
+    _, kind, conv, error = b._convert((w.id, files))
+    if conv is None or kind is None:
         sys.exit(error)
+    if error:
+        print(f"read from the {kind} instead: {error}", file=sys.stderr)
+    ref = w.html if kind == "xhtml" else w.text
     site = Site(catalog, {w.id: w}, {}, catalog.persons)
     html_page = book_page(site, w, kind, conv)
     out = a.output or Path(f"book-{w.id}.html")

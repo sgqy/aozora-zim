@@ -151,14 +151,22 @@ def _resolve(url: str) -> str | None:
     return None
 
 
-def _convert(job: tuple[int, str, str, str]) -> tuple[int, Converted | None, str | None]:
-    wid, kind, path, url = job
-    try:
-        raw = Path(path).read_bytes()
-        conv = convert_text_zip(raw) if kind == "textzip" else convert_work_html(raw, url, _resolve)
-        return wid, conv, None
-    except Exception as exc:  # report and continue with the rest
-        return wid, None, f"{type(exc).__name__}: {exc}"
+Job = tuple[int, list[tuple[str, str, str]]]  # work ID, and (kind, path, URL) of each file in the mirror, best first
+
+
+def _convert(job: Job) -> tuple[int, str | None, Converted | None, str | None]:
+    """The work read from the first of its files that converts: (work ID, kind, result, errors on the way)."""
+    wid, files = job
+    errors = []
+    for kind, path, url in files:
+        try:
+            raw = Path(path).read_bytes()
+            conv = convert_text_zip(raw) if kind == "textzip" else convert_work_html(raw, url, _resolve)
+        except Exception as exc:  # report, then try the next file
+            errors.append(f"{kind}: {type(exc).__name__}: {exc}")
+            continue
+        return wid, kind, conv, "; ".join(errors) or None
+    return wid, None, None, "; ".join(errors) or "no file"
 
 
 # --------------------------------------------------------------------------
@@ -197,17 +205,19 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     external: dict[int, Work] = {}
     licenses: dict[int, tuple[str, str]] = {}  # copyrighted works whose colophon grants a free license
     restricted: dict[int, str] = {}  # other copyrighted works, in a private build: their license label, if any
-    jobs: list[tuple[int, str, str, str]] = []
+    jobs: list[Job] = []
     ids = sorted(catalog.works)
     if opts.only_persons:
         ids = [w for w in ids if any(c.person_id in opts.only_persons for c in catalog.works[w].credits)]
     for wid in ids:
         w = catalog.works[wid]
-        main = w.main_file()
-        path = mirror.path_for(main[1].url) if main else None
+        forms = w.files()
+        # what the mirror has: a work lacks a form when a fetch failed or a snapshot left it out (snapshot.py)
+        present = [(kind, ref, mirror.path_for(ref.url)) for kind, ref in forms]
+        present = [(kind, ref, path) for kind, ref, path in present if path.is_file()]
         if w.copyrighted:
-            # a snapshot may have left the file out (snapshot.py): then it is not freely licensed
-            found = work_license(main[0], path.read_bytes()) if main and path and path.is_file() else None
+            # a file the snapshot left out is not freely licensed
+            found = work_license(present[0][0], present[0][2].read_bytes()) if present else None
             if found is not None and found[0] in FREE_LICENSES:
                 licenses[wid] = found
             elif opts.include_copyrighted:
@@ -215,22 +225,23 @@ def build(opts: BuildOptions) -> dict[str, Any]:
             else:
                 counts["copyrighted_excluded"] += 1
                 continue
-        if main is None or path is None:
+        if not forms:
             if opts.include_external and w.external_url():
                 external[wid] = w
                 counts["external"] += 1
             else:
                 counts["no_text"] += 1
             continue
-        kind, ref = main
-        if not path.is_file():
+        if not present:
             counts["missing"] += 1
             continue
         if opts.limit is not None and len(included) >= opts.limit:
             counts["over_limit"] += 1
             continue
+        if present[0][0] != forms[0][0]:
+            counts["text_for_missing_xhtml"] += 1
         included[wid] = w
-        jobs.append((wid, kind, str(path), ref.url))
+        jobs.append((wid, [(kind, str(path), ref.url) for kind, ref, path in present]))
         if wid in licenses:
             counts["copyrighted_free_license"] += 1
         elif w.copyrighted:
@@ -267,6 +278,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     # 2. write -------------------------------------------------------------------
     stats: Counter[str] = Counter()
     failures: list[tuple[int, str]] = []
+    fallbacks: list[tuple[int, str]] = []  # works read from a later file because an earlier one failed
     colophon_mismatch: list[int] = []
     worker_ctx = {
         "listed": set(site.listed),
@@ -277,8 +289,8 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     }
     try:
         with _native_stdout_to_stderr():
-            font_sizes = _write(out, opts, site, jobs, worker_ctx, build_date, stats, failures, colophon_mismatch,
-                                font_files)
+            font_sizes = _write(out, opts, site, jobs, worker_ctx, build_date, stats, failures, fallbacks,
+                                colophon_mismatch, font_files)
     except BaseException:
         _remove_outputs(out)  # libzim finishes the file even when the build fails: do not leave half a ZIM
         raise
@@ -298,6 +310,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         "conversion": dict(stats),
         "fonts": font_sizes,
         "failures": failures,
+        "fallbacks": fallbacks,
         "colophon_date_mismatch": colophon_mismatch,
         "merge": {k: len(v) for k, v in merge_info.items()},
         "inputs": _manifest(mirror, jobs),
@@ -340,9 +353,9 @@ def _remove_outputs(out: Path, keep_zim: bool = False) -> None:
             print(f"  cannot remove {path}: {exc}", file=sys.stderr)
 
 
-def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int, str, str, str]],
+def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[Job],
            worker_ctx: dict[str, Any], build_date: str, stats: Counter[str], failures: list[tuple[int, str]],
-           colophon_mismatch: list[int], font_files: dict[str, Path]) -> dict[str, int]:
+           fallbacks: list[tuple[int, str]], colophon_mismatch: list[int], font_files: dict[str, Path]) -> dict[str, int]:
     """Write the ZIM. Returns the size of each embedded font."""
     catalog, included, external, persons = site.catalog, site.included, site.external, site.persons
     creator = Creator(str(out)).config_indexing(opts.fulltext, "jpn").config_nbworkers(max(2, opts.workers))
@@ -367,22 +380,24 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int
         method = "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
         with ProcessPoolExecutor(max_workers=opts.workers, mp_context=multiprocessing.get_context(method),
                                  initializer=_init_worker, initargs=(worker_ctx,)) as pool:
-            kinds = {wid: kind for wid, kind, _, _ in jobs}
-            for wid, conv, error in pool.map(_convert, jobs, chunksize=8):
+            for wid, kind, conv, error in pool.map(_convert, jobs, chunksize=8):
                 w = catalog.works[wid]
                 done += 1
-                if conv is None:
+                if conv is None or kind is None:
                     failures.append((wid, error or "?"))
                     print(f"  conversion failed: {wid} {error}", file=sys.stderr)
                     add_page(Page(f"book/{wid}", site.page_title(w),
                                   pages.external_book_page(site, w, failed=True)))
                     continue
+                if error:
+                    fallbacks.append((wid, error))
+                    print(f"  read from the {kind} instead: {wid} {error}", file=sys.stderr)
                 stats.update(conv.stats)
                 stats["legacy_html"] += conv.legacy
-                ref = w.html if kinds[wid] == "xhtml" else w.text
+                ref = w.html if kind == "xhtml" else w.text
                 if colophon_lag(ref.date, conv.colophon_dates) is not None:
                     colophon_mismatch.append(wid)
-                html_page = pages.book_page(site, w, kinds[wid], conv)
+                html_page = pages.book_page(site, w, kind, conv)
                 title = site.page_title(w)
                 add_page(Page(f"book/{wid}", title, html_page, front=True,
                               index_text=f"{w.full_title}\n{site.byline(w)}\n{conv.plain}"))
@@ -423,12 +438,13 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[tuple[int
     return sizes
 
 
-def _manifest(mirror: Mirror, jobs: list[tuple[int, str, str, str]]) -> dict[str, Any]:
+def _manifest(mirror: Mirror, jobs: list[Job]) -> dict[str, Any]:
     """One hash over every input file, so two builds can be compared quickly."""
     h = hashlib.sha256()
-    for wid, _, path, url in sorted(jobs):
-        h.update(f"{wid}\t{url}\t".encode())
-        h.update(hashlib.sha256(Path(path).read_bytes()).digest())
+    for wid, files in sorted(jobs):
+        for _, path, url in files:
+            h.update(f"{wid}\t{url}\t".encode())
+            h.update(hashlib.sha256(Path(path).read_bytes()).digest())
     csv_hash = hashlib.sha256(mirror.read(OLD_BASE + "index_pages/list_person_all_extended_utf8.zip") or b"").hexdigest()
     return {"works": len(jobs), "files_sha256": h.hexdigest(), "old_csv_sha256": csv_hash}
 

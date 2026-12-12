@@ -125,13 +125,19 @@ class Work:
     def full_title(self) -> str:
         return f"{self.title}　{self.subtitle}" if self.subtitle else self.title
 
+    def files(self) -> list[tuple[str, FileRef]]:
+        """The files on Aozora the work can be read from, best first: the XHTML, then the text zip."""
+        out = []
+        if self.html.on_aozora:
+            out.append(("xhtml", self.html))
+        if self.text.on_aozora and self.text.url.lower().endswith(".zip"):
+            out.append(("textzip", self.text))
+        return out
+
     def main_file(self) -> tuple[str, FileRef] | None:
         """The file to read the work from: Aozora XHTML first, then the Aozora text zip."""
-        if self.html.on_aozora:
-            return "xhtml", self.html
-        if self.text.on_aozora and self.text.url.lower().endswith(".zip"):
-            return "textzip", self.text
-        return None
+        files = self.files()
+        return files[0] if files else None
 
     def external_url(self) -> str | None:
         for ref in (self.html, self.text):

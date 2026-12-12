@@ -11,6 +11,7 @@ from pathlib import Path
 from libzim.reader import Archive
 from libzim.suggestion import SuggestionSearcher
 
+from aozora_zim import build as build_module
 from aozora_zim import fonts
 from aozora_zim.build import BuildOptions, build
 from aozora_zim.config import CSV_PATH, OLD_BASE
@@ -35,8 +36,18 @@ TEXT = """てすとの話
 """
 
 
-def make_mirror(root: Path) -> None:
-    """The real catalog row of 〔雨ニモマケズ〕 with its XHTML, plus a made-up work that only has a text zip."""
+def text_zip(name: str = "99999_ruby.txt") -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as zf:
+        zf.writestr(name, TEXT.replace("\n", "\r\n").encode("cp932"))
+    return data.getvalue()
+
+
+def make_mirror(root: Path, xhtml_missing: bool = False) -> None:
+    """The real catalog row of 〔雨ニモマケズ〕 with its XHTML, plus a made-up work that only has a text zip.
+
+    With ``xhtml_missing`` there is a third work whose XHTML the mirror lacks, but not its text zip.
+    """
     mirror = Mirror(root / "mirror")
     text = (FIXTURES / "catalog_45630.csv").read_text(encoding="utf-8")
     rows = list(csv.DictReader(io.StringIO(text, newline="")))
@@ -48,15 +59,20 @@ def make_mirror(root: Path) -> None:
     writer = csv.DictWriter(out, fieldnames=list(rows[0]), quoting=csv.QUOTE_ALL, lineterminator="\r\n")
     writer.writeheader()
     writer.writerows([rows[0], extra])
+    if xhtml_missing:
+        third = dict(extra)
+        third.update({"作品ID": "099998", "作品名": "てすとの続き", "作品名読み": "てすとのつづき",
+                      "ソート用読み": "てすとのつづき", "図書カードURL": f"{OLD_BASE}cards/000081/card99998.html",
+                      "XHTML/HTMLファイルURL": f"{OLD_BASE}cards/000081/files/99998_1.html",
+                      "テキストファイルURL": f"{OLD_BASE}cards/000081/files/99998_ruby_1.zip"})
+        writer.writerow(third)
+        mirror.write(third["テキストファイルURL"], text_zip("99998_ruby.txt"))
     index = io.BytesIO()
     with zipfile.ZipFile(index, "w") as zf:
         zf.writestr("list_person_all_extended_utf8.csv", out.getvalue().encode("utf-8-sig"))
     mirror.write(OLD_BASE + CSV_PATH, index.getvalue())
     mirror.write(rows[0]["XHTML/HTMLファイルURL"], (FIXTURES / "45630_23908.html").read_bytes())
-    textzip = io.BytesIO()
-    with zipfile.ZipFile(textzip, "w") as zf:
-        zf.writestr("99999_ruby.txt", TEXT.replace("\n", "\r\n").encode("cp932"))
-    mirror.write(TEXT_URL, textzip.getvalue())
+    mirror.write(TEXT_URL, text_zip())
 
 
 def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
@@ -96,3 +112,29 @@ def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
     if keep:
         Path(keep).mkdir(parents=True, exist_ok=True)
         shutil.copy(report["zim"], keep)
+
+
+def test_a_work_without_its_xhtml_is_read_from_its_text(tmp_path, monkeypatch, tiny_font):
+    work = tmp_path / "work"
+    make_mirror(work, xhtml_missing=True)
+    monkeypatch.setattr(fonts, "fetch", lambda cache: {s.role: tiny_font for s in fonts.SOURCES})
+    report = build(BuildOptions(work_dir=work, out_dir=tmp_path / "out", workers=1, date="2026-12-12", fonts=False))
+    assert report["counts"]["included"] == 3
+    assert report["counts"]["text_for_missing_xhtml"] == 1
+    page = bytes(Archive(Path(report["zim"])).get_entry_by_path("book/99998").get_item().content).decode("utf-8")
+    assert "試験用の文章" in page
+
+
+def test_a_file_that_does_not_convert_gives_way_to_the_next(tmp_path):
+    broken = tmp_path / "99999_1.html"
+    broken.write_bytes(b"")  # lxml: "Document is empty"
+    text = tmp_path / "99999_ruby_1.zip"
+    text.write_bytes(text_zip())
+    build_module._init_worker({"listed": set(), "persons": set(), "by_file": {}})
+    wid, kind, conv, error = build_module._convert(
+        (99999, [("xhtml", str(broken), f"{OLD_BASE}cards/000081/files/99999_1.html"), ("textzip", str(text), TEXT_URL)]))
+    assert (wid, kind) == (99999, "textzip")
+    assert conv is not None and "試験用の文章" in conv.plain
+    assert error is not None and error.startswith("xhtml: ")
+    _, kind, conv, error = build_module._convert((99999, [("xhtml", str(broken), TEXT_URL)]))
+    assert kind is None and conv is None and error.startswith("xhtml: ")
