@@ -129,7 +129,7 @@ def _body_html(lines: list[str], stats) -> str:
         if m := _CHITSUKI.search(line):
             n = _num(m[1]) if m[1] else 0
             if line[: m.start()].strip():
-                out.append(_line(line[: m.start()], stats) + "<br />\n")
+                out.append(_line(line[: m.start()], stats) + "<br>\n")
             style = "text-align: end" + (f"; margin-inline-end: {n}em" if n else "")
             out.append(f'<div class="chitsuki_{n}" style="{style}">{_line(line[m.end():], stats)}</div>\n')
             continue
@@ -137,7 +137,7 @@ def _body_html(lines: list[str], stats) -> str:
         if indent:
             out.append(f'<div class="jisage_{indent}" style="margin-inline-start: {indent}em">{html}</div>\n')
         else:
-            out.append(html + "<br />\n")
+            out.append(html + "<br>\n")
     out.extend("</div>\n" for _ in range(depth))
     return "".join(out)
 
@@ -186,7 +186,7 @@ def convert_text_zip(data: bytes) -> Converted:
     body_html = '<div class="main_text">' + _body_html(body, stats) + "</div>"
     colophon_html = (
         f'<div class="bibliographical_information" id="{COLOPHON_ID}"><hr />'
-        + "".join(_line(ln, stats) + "<br />\n" for ln in colophon)
+        + "".join(_line(ln, stats) + "<br>\n" for ln in colophon)
         + "</div>"
     )
     return Converted(

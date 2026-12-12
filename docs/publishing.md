@@ -152,7 +152,7 @@ uv run aozora-zim sync --only-persons 148,1505,1569
 uv run aozora-zim build --only-persons 148,1505,1569
 ```
 
-结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），13.4 MB，其中内嵌字体 1.8 MB。构建用时约 6 秒。第一次构建或用到的字有变化时，裁剪字体另需约 20 秒，第一次还要下载 23 MB 的原字体。zimcheck 3.8.0 通过。全集约 17,600 部。按样本的压缩比粗估，全集 ZIM 在 300～500 MB 之间，以实际构建为准。
+结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），13.4 MB，其中内嵌字体 1.8 MB。构建用时约 9 秒。第一次构建或用到的字有变化时，裁剪字体另需约 20 秒，第一次还要下载 23 MB 的原字体。zimcheck 3.8.0 通过。全集约 17,600 部。按样本的压缩比粗估，全集 ZIM 在 300～500 MB 之间，以实际构建为准。
 
 ## ZIM 的名字和元数据
 

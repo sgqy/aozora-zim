@@ -40,11 +40,11 @@
    A work that is not free to use as one likes is shown in the colour of its
    terms (docs/reading.md): blue for CC BY and CC BY-SA, which ask for the
    author's name, and orange for the copyrighted works of a private build.
-   The tint lies over the page and the panels, the header gets a line in the
-   same colour, and the text under the title says the same in words. Both
-   colours come from the Okabe-Ito palette, which stays apart for readers
-   with any kind of colour blindness. Every text colour has a contrast of
-   at least 4.5:1 on every background it can sit on. */
+   The header takes a tint and a line in that colour, and so does the note
+   under the title, which says the same in words; the text itself stays on
+   the plain page. Both colours come from the Okabe-Ito palette, which stays
+   apart for readers with any kind of colour blindness. Every text colour
+   has a contrast of at least 4.5:1 on every background it can sit on. */
 :root {
   color-scheme: light dark;
   --fg: #222; --bg: #fbfbf8; --muted: #5f5f5f; --accent: #1d5fa8; --line: #d6d6d6; --panel: #f0f3f7;
@@ -89,10 +89,9 @@ body.lic-private { --tint: var(--pv-tint); --lic-line: var(--pv-line); --lic-tex
   :root { --muted: var(--fg) !important; --line: var(--fg) !important; }
 }
 
-/* The background is set on <body>, which the browser extends to the whole
-   window, so the tint of a work fills the window too. */
+/* The background is set on <body>, which the browser extends to the whole window. */
 html { color: var(--fg); }
-body { margin: 0; font-family: var(--sans); line-height: 1.7; background: linear-gradient(var(--tint), var(--tint)) var(--bg); }
+body { margin: 0; font-family: var(--sans); line-height: 1.7; background: var(--bg); }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Links that leave the ZIM need a network. The arrow is drawn upright in
@@ -114,6 +113,29 @@ a.skip:focus { top: .4rem; }
 header.site .home { font-weight: bold; text-decoration: none; }
 header.site .sep { color: var(--muted); margin: 0 .2em; }
 header.site nav.global a { margin-inline-start: .9em; text-decoration: none; }
+/* On a reading page in horizontal writing the header, with the licence
+   colours and the settings menu, stays at the top of the window, on screen.
+   A link to a heading scrolls it to below the header: reader.js sets the
+   exact room, this is for engines without the script. Vertical writing
+   keeps the header in view anyway, and a printout has it once, at the top. */
+@media screen {
+  html:not(.az-tate) body.reading > header.site { position: sticky; top: 0; z-index: 10; }
+  html:not(.az-tate):has(> body.reading) { scroll-padding-top: 4rem; }
+  /* So the header of a reading page keeps to one line: the author and the
+     title give way first and end in "…" (the title is in full below). On a
+     narrow screen the index links go; the top page has them too. */
+  body.reading > header.site { flex-wrap: nowrap; }
+  body.reading > header.site .crumbs { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+  body.reading > header.site .crumbs > * { flex: none; }
+  body.reading > header.site .crumbs > a:not([class]), body.reading > header.site .crumbs > span:not([class]) {
+    flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+  body.reading > header.site .crumbs .sep { margin: 0 .35em; }
+  body.reading > header.site nav.global, body.reading > header.site .az-menu { flex: none; }
+}
+@media screen and (max-width: 44em) {
+  body.reading > header.site { padding: .35rem .75rem; }
+  body.reading > header.site nav.global { display: none; }
+}
 footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; padding: 1rem 1.25rem; text-align: center; }
 
 /* navigation pages */
@@ -143,7 +165,7 @@ main.legal .legalcode li { margin: .35em 0; }
 main.legal .fineprint { font-size: .92em; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem;
   padding: .4rem .8rem; margin: .8rem 0; }
 details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0;
-  background: linear-gradient(var(--tint), var(--tint)) var(--panel); }
+  background: var(--panel); }
 details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
 pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
 /* Touch screens: the summaries and the entries of the table of contents get
@@ -168,6 +190,17 @@ p.rights { font-family: var(--sans); font-size: .85em; line-height: 1.65; margin
 p.rights strong { color: var(--lic-text); margin-inline-end: .3em; }
 article.book details.card, article.book nav.toc { font-size: .83em; }
 nav.toc ol { margin: .4rem 0; padding-inline-start: 1.2em; }
+/* A long text comes in chunks (chunks.py) that the browser lays out only
+   near the window, on screen. Until then a chunk takes the block size the
+   build estimated for it (--az-size, in em of the text), and its real size
+   after that. The browser clips a chunk at its edges, so the box reaches .3em
+   above the first line, for the ruby over it, and 1em beyond both ends of
+   the lines; the negative margins keep the text where it was. Engines
+   without content-visibility lay out the whole text. */
+@media screen {
+  .az-chunk { content-visibility: auto; contain-intrinsic-block-size: auto var(--az-size, 40em);
+    margin-block-start: -.3em; padding-block-start: .3em; margin-inline: -1em; padding-inline: 1em; }
+}
 nav.toc li.lv2 { margin-inline-start: 1.2em; }
 nav.toc li.lv3 { margin-inline-start: 2.4em; font-size: .95em; }
 .main_text { margin: 1.5rem 0; text-align: justify; }
@@ -241,7 +274,7 @@ html.az-noruby rt, html.az-noruby rp { display: none; }
 .az-menu button, .az-seg label span, .az-value { font: inherit; font-size: .85rem; line-height: 1.4; padding: .15rem .55rem;
   border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
 .az-menu button { cursor: pointer; }
-.az-menu-button { border-radius: .3rem; }
+.az-menu-button { border-radius: .3rem; white-space: nowrap; }
 .az-menu-button::after { content: "\25BE"; content: "\25BE" / ""; margin-left: .35em; color: var(--muted); }
 .az-menu-button[aria-expanded="true"] { border-color: var(--accent); }
 .az-panel { position: absolute; z-index: 30; top: calc(100% + .35rem); right: 0; width: max-content; max-width: calc(100vw - 1rem);

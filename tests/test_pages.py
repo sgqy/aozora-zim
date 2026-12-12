@@ -237,24 +237,49 @@ def _palettes() -> dict[str, dict[str, str]]:
 
 def test_palettes_agree_and_keep_their_contrast():
     """The dark palette is written twice (style.css); every palette names the same colours, and every
-    text colour reaches 4.5:1 on each background it can sit on, tinted or not."""
+    text colour reaches 4.5:1 on each background it can sit on: the plain page and panels, and the
+    tinted panels of a work with terms (its header and the note under its title)."""
     p = _palettes()
     assert p["dark (system)"] == p["dark (chosen)"]
     assert set(p["light"]) == set(p["sepia"]) == set(p["dark (chosen)"])
     for name, c in p.items():
         plain = [_rgba(c["--bg"])[0], _rgba(c["--panel"])[0]]
-        by = [_over(c[k], c["--by-tint"]) for k in ("--bg", "--panel")]
-        pv = [_over(c[k], c["--pv-tint"]) for k in ("--bg", "--panel")]
-        for bg in plain + by + pv:
+        by, pv = _over(c["--panel"], c["--by-tint"]), _over(c["--panel"], c["--pv-tint"])
+        for bg in plain + [by, pv]:
             for role in ("--fg", "--muted", "--accent", "--warn"):
                 assert _contrast(c[role], bg) >= 4.5, (name, role, bg)
-        assert all(_contrast(c["--by-text"], bg) >= 4.5 for bg in by), name
-        assert all(_contrast(c["--pv-text"], bg) >= 4.5 for bg in pv), name
-        assert all(_contrast(c[k], bg) >= 3 for k, bgs in (("--by-line", by), ("--pv-line", pv)) for bg in bgs), name
+        # the tags in the lists of works sit on the plain page, the badge and the note on the tinted panel
+        for text, line, tinted in (("--by-text", "--by-line", by), ("--pv-text", "--pv-line", pv)):
+            assert all(_contrast(c[text], bg) >= 4.5 for bg in plain + [tinted]), (name, text)
+            assert all(_contrast(c[line], bg) >= 3 for bg in plain + [tinted]), (name, line)
     js = (ASSETS / "reader.js").read_text(encoding="utf-8")
     css = (ASSETS / "style.css").read_text(encoding="utf-8")
     for theme in ("light", "sepia", "dark"):
         assert f'["{theme}", ' in js and f"html.az-{theme}" in css
+
+
+def _media_of(css: str, needle: str) -> list[list[str]]:
+    """The @media conditions around each rule of css that contains needle."""
+    found, stack, start = [], [], 0
+    for i, ch in enumerate(css):
+        if ch == "{":
+            stack.append(css[start:i].strip())
+            start = i + 1
+        elif ch == "}":
+            if needle in css[start:i]:
+                found.append([s for s in stack if s.startswith("@media")])
+            stack.pop()
+            start = i + 1
+    return found
+
+
+def test_the_screen_aids_stay_off_paper():
+    """Chunks laid out only near the window, and a header that stays in view, are for screens:
+    a printout lays out the whole text and has the header once, at the top."""
+    css = _without_comments((ASSETS / "style.css").read_text(encoding="utf-8"))
+    for needle in ("content-visibility", "position: sticky"):
+        found = _media_of(css, needle)
+        assert found and all(any(m.startswith("@media screen") for m in media) for media in found), needle
 
 
 def test_reader_script_runs_on_old_engines():

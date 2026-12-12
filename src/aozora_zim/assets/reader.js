@@ -448,9 +448,10 @@
         pos = caretAt(box.right - 4, box.top + 4);
         if (cover) { cover.style.visibility = ""; }
       } else {
-        if (book.getBoundingClientRect().top >= 0) { return null; }
+        var inset = topInset();
+        if (book.getBoundingClientRect().top >= inset) { return null; }
         if (cover) { cover.style.visibility = "hidden"; }
-        pos = caretAt(box.left + 4, 4);
+        pos = caretAt(box.left + 4, inset + 4);
         if (cover) { cover.style.visibility = ""; }
       }
       if (!pos || !book.contains(pos.node) || (meta && meta.contains(pos.node))) { return null; }
@@ -506,8 +507,21 @@
       } else if (vertical()) {
         scrollRight(r.right - contentBox().right);
       } else {
-        window.scrollBy(0, r.top - 4);
+        window.scrollBy(0, r.top - topInset() - 4);
       }
+    }
+
+    // In horizontal writing the header stays at the top of the window
+    // (style.css), so the text in view starts below it, and a link to a
+    // heading scrolls it to below the header.
+    function topInset() {
+      if (vertical() || !header) { return 0; }
+      return Math.max(0, header.getBoundingClientRect().bottom);
+    }
+
+    function setInset() {
+      var stuck = header && !vertical() && /sticky/.test(window.getComputedStyle(header).position);
+      root.style.scrollPaddingTop = stuck ? header.offsetHeight + 8 + "px" : "";
     }
 
     // The position is taken again only after the reader has scrolled, so
@@ -527,6 +541,7 @@
       restorePosition(pos);
       anchor = pos;
       anchorAt = scrollState();
+      rememberChunks(); // the chunks changed size with the settings, and the view is placed anew
     }
 
     // Apply a change of settings and keep the reader at the same place.
@@ -539,6 +554,7 @@
       markRuby();
       placeFooter();
       setVerticalHandlers();
+      setInset();
       keepPosition(pos);
       refreshSize();
     }
@@ -777,6 +793,49 @@
       return ev.target && ev.target.closest ? ev.target.closest(".gaiji[data-note]") : null;
     }
 
+    // ---- chunks of a long text --------------------------------------------
+    // The middle of a long text comes in chunks that the browser lays out
+    // only near the window (chunks.py). Until then a chunk has an estimated
+    // size, so it grows or shrinks when it comes near. Chromium and Firefox
+    // keep the text in view where it was (scroll anchoring). Safari does not:
+    // there, when a chunk before the view changes size, move the view by as
+    // much.
+    var chunkList = [];
+
+    function rememberChunks() {
+      for (var i = 0; i < chunkList.length; i++) {
+        var r = chunkList[i].getBoundingClientRect();
+        chunkList[i].azSize = vertical() ? r.width : r.height;
+      }
+    }
+
+    function initChunks() {
+      if (!window.ResizeObserver || (window.CSS && CSS.supports && CSS.supports("overflow-anchor", "auto"))) { return; }
+      chunkList = book.querySelectorAll(".az-chunk");
+      if (!chunkList.length) { return; }
+      var observer = new window.ResizeObserver(function (entries) {
+        var edge = vertical() ? contentBox().right : topInset();
+        var shift = 0;
+        for (var i = 0; i < entries.length; i++) {
+          var el = entries[i].target;
+          var r = el.getBoundingClientRect();
+          var size = vertical() ? r.width : r.height;
+          var d = el.azSize === undefined ? 0 : size - el.azSize;
+          el.azSize = size;
+          // before the view as it was: right of it in vertical writing, above it otherwise
+          if (d && (vertical() ? r.left + d >= edge : r.bottom - d <= edge)) { shift += d; }
+        }
+        if (!shift) { return; }
+        if (vertical()) {
+          setProgress(progress() + shift);
+          if (glide.frame) { glide.target += shift; glide.at = progress(); }
+        } else {
+          window.scrollBy(0, shift);
+        }
+      });
+      for (var i = 0; i < chunkList.length; i++) { observer.observe(chunkList[i]); }
+    }
+
     // ---- start -----------------------------------------------------------
     buildMenuItems();
     markRuby();
@@ -784,6 +843,8 @@
     initNotes();
     placeFooter();
     setVerticalHandlers();
+    setInset();
+    initChunks();
 
     // Keep the place when the window changes size, for example when a phone
     // turns or its address bar comes and goes.
@@ -797,6 +858,7 @@
     }, { passive: true });
     window.addEventListener("resize", function () {
       hideNote();
+      setInset(); // the header may take more or fewer lines now
       if (!vertical()) { return; }
       window.cancelAnimationFrame(resizeFrame);
       resizeFrame = window.requestAnimationFrame(function () {
@@ -805,9 +867,14 @@
       });
     });
 
-    if (vertical()) {
-      var target = targetOf(window.location.hash.slice(1));
-      if (target && book.contains(target)) { reveal(target); }
+    var target = targetOf(window.location.hash.slice(1));
+    if (target && book.contains(target)) {
+      if (vertical()) {
+        reveal(target);
+      } else { // engines without :has() scrolled the heading under the header
+        var top = target.getBoundingClientRect().top;
+        if (top >= 0 && top < topInset()) { window.scrollBy(0, top - topInset() - 8); }
+      }
     }
   }
 })();

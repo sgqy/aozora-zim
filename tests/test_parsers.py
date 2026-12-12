@@ -314,7 +314,7 @@ def test_text_zip_layout_notes():
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("x.txt", text)
     body = convert_text_zip(buf.getvalue()).body_html
-    assert '<div class="jisage_2" style="margin-inline-start: 2em">\nネコちゃんぬくぬく<br />\n</div>' in body
+    assert '<div class="jisage_2" style="margin-inline-start: 2em">\nネコちゃんぬくぬく<br>\n</div>' in body
     assert '<div class="chitsuki_2" style="text-align: end; margin-inline-end: 2em">古い歌より</div>' in body
     assert '<div class="jisage_3" style="margin-inline-start: 3em">一</div>' in body
     assert '<em class="sesame_dot">ねこ</em>です。' in body

@@ -9,7 +9,7 @@ from html import escape
 
 from importlib import resources
 
-from . import __version__, kana, legalcode
+from . import __version__, chunks, kana, legalcode
 from .catalog import Catalog, Person, Work
 from .config import HOMEPAGE
 from .convert import COLOPHON_ID, Converted
@@ -417,7 +417,7 @@ def book_page(site: Site, w: Work, kind: str, conv: Converted) -> str:
         + (conv.head_html or f'<div class="metadata"><h1 class="title">{esc(w.title)}</h1></div>')
         + rights_note(site, w, f'id="{COLOPHON_ID}"' in conv.colophon_html)
         + _toc_html(conv.toc)
-        + conv.body_html
+        + chunks.chunk_text(conv.body_html)
         + conv.colophon_html
         + conv.notes_html
         + f'<details class="card"><summary>図書カード</summary><table class="card">{_card_rows(site, w)}</table></details>'
@@ -476,11 +476,11 @@ def about_page(site: Site) -> str:
         sa = "CC BY-SA では、改変したものを同じライセンスで公開する。" if "by-sa" in kinds else ""
         rights.append(
             "<li>「CC BY」「CC BY-SA」の印が付いた作品は、著作権が存続しているが、著作権者がクリエイティブ・コモンズの"
-            "ライセンスで公開している。ページの背景は青みがかり、上部に青い線がある。"
+            "ライセンスで公開している。ページ上部の帯が青みがかり、その下端に青い線がある。"
             f"利用するときは著作者などを表示する。{sa}ライセンスの全文：{_legal_links(site, by_labels)}</li>")
     if site.restricted:
         rights.append(
-            "<li>「著作権あり」の印が付いた作品は、私的使用のために収録した。ページの背景は橙色がかり、上部に橙色の線がある。"
+            "<li>「著作権あり」の印が付いた作品は、私的使用のために収録した。ページ上部の帯が橙色がかり、その下端に橙色の線がある。"
             "私的使用の範囲を越えて複製・再配布しないこと。</li>")
 
     credits = [
@@ -502,7 +502,7 @@ def about_page(site: Site) -> str:
         en_rights += " So may works under CC0."
     if by_labels:
         en_rights += (" Works marked “CC BY” or “CC BY-SA” are still under copyright, but their authors published them"
-                      " under a Creative Commons licence: their pages have a blue tint, and the licence is stated under"
+                      " under a Creative Commons licence: the band at the top of their pages is blue, and the licence is stated under"
                       " the title. Credit the author when you reuse them.")
     if site.restricted:
         en_rights += (" Works marked 著作権あり are still under copyright and are included for private use only:"
