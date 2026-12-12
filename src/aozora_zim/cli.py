@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple, TextIO
 
 KIWIX_IMAGE = "ghcr.io/kiwix/kiwix-serve:3.8.2"
 ZIMTOOLS_IMAGE = "ghcr.io/openzim/zim-tools:3.8.0"
@@ -120,6 +121,7 @@ def cmd_build(a: argparse.Namespace) -> int:
     report.pop("options", None)
     print(json.dumps({k: v for k, v in report.items() if k != "failures"} | {"failures": len(report["failures"])},
                      ensure_ascii=False, indent=2))
+    _refresh_server(Path(report["zim"]).parent, shutil.which("docker"))
     return 0
 
 
@@ -130,20 +132,82 @@ def _docker() -> str:
     return exe
 
 
+class _Server(NamedTuple):
+    out: Path  # the directory mounted at /data
+    port: int
+    image: str
+
+
+def _start_server(docker: str, out: Path, port: int, image: str) -> list[str]:
+    """Replace our kiwix-serve container with one that serves every ZIM in `out`; return their names."""
+    subprocess.run([docker, "rm", "-f", CONTAINER], capture_output=True)
+    zims = sorted(p.name for p in out.glob("*.zim"))
+    if zims:
+        cmd = [docker, "run", "-d", "--rm", "--name", CONTAINER, "-p", f"127.0.0.1:{port}:8080",
+               "--mount", f"type=bind,source={out},target=/data,readonly", image, *zims]
+        subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8", errors="replace")
+    return zims
+
+
+def _server_from_inspect(text: str) -> _Server | None:
+    """Read `docker inspect` output for our container: what it serves, if it is running."""
+    try:
+        c = json.loads(text)[0]
+        source = [m["Source"] for m in c["Mounts"] if m["Destination"] == "/data"]
+        port = int(c["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostPort"])
+        return _Server(Path(source[0]), port, c["Config"]["Image"]) if c["State"]["Running"] else None
+    except (ValueError, LookupError, TypeError):
+        return None
+
+
+def _running_server(docker: str) -> _Server | None:
+    try:
+        r = subprocess.run([docker, "inspect", CONTAINER], capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired):  # e.g. Docker Desktop is not running
+        return None
+    return _server_from_inspect(r.stdout) if r.returncode == 0 else None
+
+
+def _announce(verb: str, out: Path, zims: list[str], port: int, stream: TextIO) -> None:
+    print(f"kiwix-serve {verb}：{out} 里的 {'、'.join(zims)}", file=stream)
+    print(f"http://127.0.0.1:{port}/  （停止：aozora-zim serve --stop）", file=stream)
+
+
+def _refresh_server(out: Path, docker: str | None) -> None:
+    """kiwix-serve keeps the ZIM it opened at start, even after a build deletes or replaces the file.
+    When it serves the directory a build just wrote to, start it again, same port and image, on the new files."""
+    if docker is None:  # nothing to restart: CI, the Docker image, a machine without Docker
+        return
+    server = _running_server(docker)
+    out = out.resolve()
+    if server is None or server.out.resolve() != out:
+        return
+    try:
+        zims = _start_server(docker, out, server.port, server.image)
+    except subprocess.CalledProcessError as exc:
+        print(f"kiwix-serve 没能重启：{(exc.stderr or '').strip()}。请运行 aozora-zim serve。", file=sys.stderr)
+        return
+    if zims:
+        _announce("已重启", out, zims, server.port, sys.stderr)
+    else:
+        print(f"kiwix-serve 已停止：{out} 里没有 ZIM 文件", file=sys.stderr)
+
+
 def cmd_serve(a: argparse.Namespace) -> int:
     docker = _docker()
-    subprocess.run([docker, "rm", "-f", CONTAINER], capture_output=True)
     if a.stop:
+        subprocess.run([docker, "rm", "-f", CONTAINER], capture_output=True)
         print("已停止")
         return 0
     out = a.out.resolve()
-    zims = sorted(p.name for p in out.glob("*.zim"))
+    try:
+        zims = _start_server(docker, out, a.port, a.image)
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"kiwix-serve 没能启动：{(exc.stderr or '').strip()}")
     if not zims:
         sys.exit(f"{out} 里没有 ZIM 文件")
-    cmd = [docker, "run", "-d", "--rm", "--name", CONTAINER, "-p", f"127.0.0.1:{a.port}:8080",
-           "--mount", f"type=bind,source={out},target=/data,readonly", a.image, *zims]
-    subprocess.run(cmd, check=True)
-    print(f"http://127.0.0.1:{a.port}/  （停止：aozora-zim serve --stop）")
+    _announce("已启动", out, zims, a.port, sys.stdout)
     return 0
 
 

@@ -48,6 +48,8 @@ uv run aozora-zim serve
 
 浏览器打开 `http://127.0.0.1:8080/`。停止服务用 `uv run aozora-zim serve --stop`。
 
+kiwix-serve 会一直开着启动时读到的 ZIM。之后就算 `out/` 里的文件换了或删了，它照样提供旧内容。所以服务运行期间重新构建时，`build` 结束后会自动重启服务，端口不变，刷新浏览器就能看到新版。kiwix-serve 允许浏览器把样式和脚本缓存 1 小时，看不到改动时按 Ctrl+F5 强制刷新。
+
 去掉 `--only-persons` 就是全量。首次全量约 19,000 个请求，按实测的每秒约 0.9 个算，约 6 小时。可以随时按 Ctrl+C 中断，下次运行从断点继续。之后的增量运行通常只需要几个请求。
 
 ## 在 GitHub Actions 上运行
