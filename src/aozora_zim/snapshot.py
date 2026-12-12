@@ -57,8 +57,8 @@ PERSON_BUCKETS = 4
 MANIFEST = re.compile(r"manifest-(\d{6})\.json")
 OURS = re.compile(r"manifest-\d{6}\.json|state-\d{6}\.sqlite\.xz|shard-[a-z0-9]+-[0-9a-f]{16}\.tar\.xz")
 RELEASE_BODY = (
-    "aozora-zim の CI が使う作業用スナップショット（ミラーと状態データベース）です。"
-    "下書きのまま、update ワークフローが自動で更新します。公開・編集しないでください。\n\n"
+    "aozora-zim の CI が使う作業用スナップショット（ミラーと状態データベース）。"
+    "下書きのまま、update ワークフローが自動で更新する。公開・編集しないこと。\n\n"
     "Working state of the aozora-zim CI (mirror and state database). "
     "Kept as a draft and updated by the update workflow; do not publish or edit."
 )

@@ -1,8 +1,8 @@
 // aozora-zim reader. Everything here is an addition: without scripts every
 // page is complete and reads horizontally. With scripts, a reading page gets
 //   - a toolbar: vertical writing, gothic typeface, text size;
-//   - vertical writing that fills the window and scrolls sideways with the
-//     wheel, arrow keys, PageUp/PageDown, Space, Home and End;
+//   - vertical writing that fills the window and scrolls sideways, smoothly,
+//     with the wheel, arrow keys, PageUp/PageDown, Space, Home and End;
 //   - notes on gaiji characters that open on click, tap or hover.
 // Preferences are kept in localStorage when the reader app allows it.
 //
@@ -58,11 +58,13 @@
     var body = document.body;
     var book = document.querySelector("article.book");
     if (!body || !body.classList.contains("reading") || !book) { return; }
+    root.classList.add("az-reading");
     var header = document.querySelector("header.site");
     var footer = document.querySelector("footer.site");
     var meta = book.querySelector(".metadata");
     var text = book.querySelector(".main_text") || book;
-    var sx = scrollSign();
+    var model = scrollModel();
+    var glide = { target: 0, frame: 0, time: 0, at: 0 };
     var buttons = {};
     var anchor = null; // the reading position, valid while the scroll offsets equal anchorAt
     var anchorAt = null;
@@ -75,46 +77,122 @@
 
     // Engines disagree on scrollLeft when a box starts at its right edge,
     // as vertical text does. The standard (Chromium 86+, Firefox, Safari)
-    // counts from 0 at the right edge down to negative values; Chromium 85
-    // and older count from 0 at the left edge. In both, a larger scrollLeft
-    // shows more of the right side. Old Edge and IE count up from 0 at the
-    // right edge instead, so there a larger value shows more of the left.
-    // The code below only ever moves by a difference times this sign.
-    function scrollSign() {
+    // runs from 0 at the right edge down to negative values. Chromium 85 and
+    // older run from 0 at the left edge up to the right edge. Old Edge and
+    // IE run from 0 at the right edge up to positive values. The code below
+    // works with the distance from the start of the text (the right edge)
+    // and converts it here.
+    function scrollModel() {
       var outer = document.createElement("div");
       var inner = document.createElement("div");
       outer.style.cssText = "position:absolute;top:0;left:-9999px;width:100px;height:1px;overflow:hidden;direction:rtl";
       inner.style.cssText = "width:200px;height:1px";
       outer.appendChild(inner);
       body.appendChild(outer);
-      var sign = 1;
-      if (outer.scrollLeft === 0) {
+      var m = "standard";
+      if (outer.scrollLeft > 0) {
+        m = "legacy"; // starts at the far end of 0..max
+      } else {
         outer.scrollLeft = 1;
-        if (outer.scrollLeft > 0) { sign = -1; }
+        if (outer.scrollLeft > 0) { m = "reverse"; }
       }
       body.removeChild(outer);
-      return sign;
+      return m;
     }
 
-    // Move the view dx pixels to the right (negative: to the left).
+    function maxScroll() { return Math.max(0, book.scrollWidth - book.clientWidth); }
+
+    // How far the view has moved from the start of the text.
+    function progress() {
+      var x = book.scrollLeft;
+      return model === "standard" ? -x : model === "legacy" ? maxScroll() - x : x;
+    }
+
+    function setProgress(p) {
+      var max = maxScroll();
+      p = Math.max(0, Math.min(max, p));
+      book.scrollLeft = model === "standard" ? -p : model === "legacy" ? max - p : p;
+    }
+
+    // Move the view dx pixels to the right (negative: to the left) at once.
     function scrollRight(dx) {
-      var before = book.scrollLeft;
-      book.scrollLeft += sx * dx;
-      return book.scrollLeft !== before;
+      stopGlide();
+      var before = progress();
+      setProgress(before - dx);
+      return progress() !== before;
     }
-
-    // Forward in vertical text is leftward.
-    function advance(d) { return scrollRight(-d); }
 
     function toStart() {
       if (vertical()) {
-        book.scrollLeft = sx * book.scrollWidth; // clamped to the right edge
+        scrollRight(Infinity);
       } else {
         window.scrollTo(0, 0);
       }
     }
 
-    function toEnd() { book.scrollLeft = -sx * book.scrollWidth; } // clamped to the left edge
+    // ---- smooth scrolling --------------------------------------------------
+    // A step of the wheel or a key glides to its target over a few frames,
+    // like native scrolling; steps in quick succession add up. Touch and the
+    // scrollbar are native already. With reduced motion asked for, steps are
+    // instant.
+    function smoothAllowed() {
+      return !!window.requestAnimationFrame &&
+        !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+
+    function stopGlide() {
+      if (glide.frame) {
+        window.cancelAnimationFrame(glide.frame);
+        glide.frame = 0;
+      }
+    }
+
+    // Head for distance p from the start. Returns false if the view is
+    // already there (at the start or the end), so the browser keeps the event.
+    function glideTo(p, smooth) {
+      p = Math.max(0, Math.min(maxScroll(), p));
+      var now = progress();
+      if (!glide.frame && Math.abs(p - now) < 0.5) { return false; }
+      if (!smooth || !smoothAllowed()) {
+        stopGlide();
+        setProgress(p);
+        return true;
+      }
+      glide.target = p;
+      if (!glide.frame) {
+        glide.time = 0;
+        glide.at = now;
+        glide.frame = window.requestAnimationFrame(glideStep);
+      }
+      return true;
+    }
+
+    // Forward (leftward in vertical text) by d pixels; a step during a glide
+    // counts from where the glide is heading.
+    function advance(d, smooth) {
+      return glideTo((glide.frame ? glide.target : progress()) + d, smooth || glide.frame !== 0);
+    }
+
+    function glideStep(time) {
+      glide.frame = 0;
+      var now = progress();
+      if (Math.abs(now - glide.at) > 1) { return; } // moved by touch, the scrollbar or find: let go
+      var dt = glide.time ? Math.min(time - glide.time, 50) : 16;
+      glide.time = time;
+      var rest = glide.target - now;
+      // Each frame covers a share of the rest, about a third at 60 Hz, so a
+      // wheel step of 100 pixels settles in under 0.2 seconds.
+      var next = Math.abs(rest) < 2 ? glide.target : now + rest * (1 - Math.exp(-dt / 40));
+      setProgress(next);
+      glide.at = progress();
+      if (glide.at === now && next !== glide.target) { // a step too small to show
+        setProgress(glide.target);
+        glide.at = progress();
+      }
+      if (glide.at !== now && Math.abs(glide.target - glide.at) >= 0.5) {
+        glide.frame = window.requestAnimationFrame(glideStep);
+      }
+    }
 
     // ---- reading position ------------------------------------------------
     // A position is the character at the start corner of the view: top right
@@ -294,12 +372,16 @@
       return Math.max(box.right - box.left - lineSize(), lineSize());
     }
 
+    // A mouse wheel sends a step of about 100 pixels (or 3 lines) at a time,
+    // which glides. A touchpad sends a stream of small steps that is smooth
+    // already, so those apply at once, unless a glide is under way.
     function onWheel(ev) {
       if (ev.ctrlKey || ev.metaKey) { return; } // zoom
       ev.stopPropagation(); // Kiwix JS shows and hides its toolbars on wheel events
       if (Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) { return; } // already sideways
       var unit = ev.deltaMode === 1 ? lineSize() : ev.deltaMode === 2 ? pageSize() : 1;
-      if (advance(ev.deltaY * unit)) { ev.preventDefault(); }
+      var d = ev.deltaY * unit;
+      if (advance(d, Math.abs(d) >= 40)) { ev.preventDefault(); }
     }
 
     // Plain arrows, PageUp/PageDown, Space, Home and End are not shortcuts in
@@ -310,16 +392,16 @@
       var tag = t && t.tagName;
       if (t && (t.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) { return; }
       switch (ev.key) {
-        case "ArrowLeft": case "Left": case "ArrowDown": case "Down": advance(2 * lineSize()); break;
-        case "ArrowRight": case "Right": case "ArrowUp": case "Up": advance(-2 * lineSize()); break;
-        case "PageDown": advance(pageSize()); break;
-        case "PageUp": advance(-pageSize()); break;
+        case "ArrowLeft": case "Left": case "ArrowDown": case "Down": advance(2 * lineSize(), true); break;
+        case "ArrowRight": case "Right": case "ArrowUp": case "Up": advance(-2 * lineSize(), true); break;
+        case "PageDown": advance(pageSize(), true); break;
+        case "PageUp": advance(-pageSize(), true); break;
         case " ": case "Spacebar":
           if (tag === "BUTTON" || tag === "SUMMARY" || tag === "A") { return; } // Space presses these
-          advance(ev.shiftKey ? -pageSize() : pageSize());
+          advance(ev.shiftKey ? -pageSize() : pageSize(), true);
           break;
-        case "Home": toStart(); break;
-        case "End": toEnd(); break;
+        case "Home": glideTo(0, true); break;
+        case "End": glideTo(maxScroll(), true); break;
         default: return;
       }
       ev.preventDefault();
@@ -404,7 +486,8 @@
         x = r.left - w - 6;
         if (x < 4) { x = r.right + 6; }
         y = r.top + r.height / 2 - h / 2;
-      } else { // under the line, or above it near the bottom
+      }
+      if (!vertical() || x + w > vw - 4) { // under the character, or above it near the bottom
         x = r.left + r.width / 2 - w / 2;
         y = r.bottom + 6;
         if (y + h > vh - 4) { y = r.top - h - 6; }

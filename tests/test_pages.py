@@ -6,8 +6,9 @@ from pathlib import Path
 
 from test_incremental import make_catalog, make_work
 
+from aozora_zim import build
 from aozora_zim.convert import Converted
-from aozora_zim.pages import Site, book_page
+from aozora_zim.pages import Site, about_page, book_page, conversion_note, external_book_page, index_page
 
 ASSETS = Path(__file__).parents[1] / "src" / "aozora_zim" / "assets"
 
@@ -51,6 +52,43 @@ def test_reading_page_is_complete_without_scripts():
     parts = ('class="toc"', 'class="main_text"', 'class="bibliographical_information"', 'class="card"', 'class="conversion"')
     at = [page.index(p) for p in parts]
     assert at == sorted(at)
+
+
+POLITE = re.compile(r"(?:です|でした|ます|ました|ません|ましょう|ください)(?=[。、）」<\s]|$)")
+
+
+def test_our_own_text_is_in_plain_form():
+    """Page chrome, notes and metadata use だ・である, not です・ます (the works keep their own)."""
+    w = replace(make_work(1), copyrighted=True)
+    ext = make_work(2)
+    cat = make_catalog(w, ext)
+    site = Site(cat, {w.id: w}, {ext.id: ext}, dict(cat.persons), build_date="2026-12-12",
+                about={"counts": {"included": 1, "copyrighted_included": 1}, "checks": [("ZIM 作成日", "2026-12-12")]},
+                licenses={w.id: "CC BY 4.0"})
+    conv = Converted(
+        title=w.title, head_html="", toc=[], body_html="", colophon_html="", notes_html="",
+        encoding="cp932", legacy=False, colophon_dates=[],
+        stats={"gaiji_mapped": 2, "gaiji_unmapped": 1, "images_dropped": 1},
+    )
+    meta = {}
+
+    class Creator:
+        def add_metadata(self, key, value):
+            meta[key] = value
+
+    build._metadata(Creator(), build.BuildOptions(Path("."), Path(".")), "2026-12-12", 1, {w.id: "CC BY 4.0"})
+    texts = {
+        "index": index_page(site),
+        "about": about_page(site),
+        "note (xhtml)": conversion_note(w, "xhtml", conv, "CC BY 4.0"),
+        "note (text)": conversion_note(w, "textzip", conv),
+        "external": external_book_page(site, ext),
+        "failed": external_book_page(site, ext, failed=True),
+        "metadata": meta["LongDescription"],
+    }
+    for name, text in texts.items():
+        text = re.sub(r"<pre class=\"license\">.*?</pre>", "", text, flags=re.S)  # the MIT License itself
+        assert not POLITE.findall(text), (name, POLITE.findall(text))
 
 
 def test_fonts_stay_japanese():

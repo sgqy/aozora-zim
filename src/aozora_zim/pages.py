@@ -151,9 +151,9 @@ def index_page(site: Site) -> str:
 <main class="home">
 <h1>青空文庫 <small>オフライン版（非公式）</small></h1>
 <p class="lead">著作権の切れた日本語の作品を中心に、青空文庫で公開されている
-{len(site.included):,} 作品（作家 {len(site.persons):,} 人）をテキストで収録しています。
+{len(site.included):,} 作品（作家 {len(site.persons):,} 人）をテキストで収録している。
 データ時点：{esc(a.get("snapshot", ""))}　／　作成：{esc(site.build_date)}</p>
-<p class="hint">上の検索欄で作品名や作家名、本文の語句を検索できます。</p>
+<p class="hint">上の検索欄で作品名や作家名、本文の語句を検索できる。</p>
 <section><h2>作家別</h2>{_row_grid(0)}</section>
 <section><h2>作品別</h2>{_letter_grid(0)}</section>
 <section><h2>新着</h2><ol class="works">{"".join(work_item(site, w, 0, with_author=True) for w in latest)}</ol>
@@ -166,7 +166,7 @@ def footer(depth: int) -> str:
     up = "../" * depth
     return (
         '<footer class="site"><p>作品ファイルと書誌データの出典：'
-        '<a href="https://www.aozora.gr.jp/">青空文庫</a>。この ZIM は青空文庫の公式配布物ではありません。'
+        '<a href="https://www.aozora.gr.jp/">青空文庫</a>。この ZIM は青空文庫の公式配布物ではない。'
         f'<a href="{up}about">詳しく</a></p></footer>'
     )
 
@@ -303,7 +303,7 @@ def _card_rows(site: Site, w: Work) -> str:
     if w.id in site.licenses:
         rows.append(("著作権", f"あり（{esc(site.licenses[w.id])} で公開。条件は底本情報の注記を参照）"))
     else:
-        rows.append(("著作権", "あり（著作権者の許諾の範囲で利用できます）" if w.copyrighted else "なし"))
+        rows.append(("著作権", "あり（著作権者の許諾の範囲で利用できる）" if w.copyrighted else "なし"))
     rows.append(("図書カード", f'<a href="{esc(w.card_url)}">{esc(w.card_url)}</a>'))
     return "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in rows)
 
@@ -320,25 +320,25 @@ def conversion_note(w: Work, kind: str, conv: Converted, license: str | None = N
     s = conv.stats
     done = []
     if conv.encoding == "cp932":
-        done.append("文字コードを Shift_JIS から UTF-8 に変換しました")
+        done.append("文字コードを Shift_JIS から UTF-8 に変換した")
     if s.get("gaiji_mapped"):
-        done.append(f"JIS X 0213 の外字画像 {s['gaiji_mapped']} 箇所を対応する文字に置き換えました")
+        done.append(f"JIS X 0213 の外字画像 {s['gaiji_mapped']} 箇所を対応する文字に置き換えた")
     if s.get("gaiji_unmapped"):
-        done.append(f"文字に置き換えられない外字 {s['gaiji_unmapped']} 箇所は説明文で示しています")
+        done.append(f"文字に置き換えられない外字 {s['gaiji_unmapped']} 箇所は説明文で示している")
     if s.get("images_dropped"):
-        done.append(f"図版 {s['images_dropped']} 点を省略しました")
+        done.append(f"図版 {s['images_dropped']} 点を省略した")
     if kind == "textzip":
-        done.append("テキスト版の注記のうちルビ・外字・改ページを HTML に反映し、その他の注記はそのまま表示しています")
+        done.append("テキスト版の注記のうち振り仮名・外字・改ページを HTML に反映し、その他の注記はそのまま表示している")
     else:
-        done.append("スクリプトを取り除き、目次を静的に作り直しました")
+        done.append("スクリプトを取り除き、目次を静的に作り直した")
     src = f'<a href="{esc(ref.url)}">{esc(ref.basename)}</a>'
     date = f"（最終更新日 {esc(ref.date)}）" if ref.date else ""
     return (
         '<aside class="conversion"><h2>この版について</h2>'
         f"<p>このページは、青空文庫の{'XHTML' if kind == 'xhtml' else 'テキスト'}ファイル {src}{date} を "
-        f"aozora-zim {__version__} で変換したものです。" + "。".join(done) + "。本文の字句は変更していません。</p>"
-        + (f"<p>この作品は著作権が存続していますが、底本情報の注記にあるとおり「{esc(license)}」で公開されているため収録しました。"
-           "利用するときは、その注記の条件に従ってください。</p>" if license else "")
+        f"aozora-zim {__version__} で変換したものである。" + "。".join(done) + "。本文の字句は変更していない。</p>"
+        + (f"<p>この作品は著作権が存続しているが、底本情報の注記にあるとおり「{esc(license)}」で公開されているため収録した。"
+           "利用するときは、その注記の条件に従うこと。</p>" if license else "")
         + "</aside>"
     )
 
@@ -367,10 +367,10 @@ def external_book_page(site: Site, w: Work, failed: bool = False) -> str:
     crumbs = [(p.display_name, f"../person/{p.id}") for p in authors[:2]] + [(w.title, None)]
     if failed:
         url = (w.main_file() or ("", w.html))[1].url or w.card_url
-        why = "この作品はファイルの変換に失敗したため、本文を収録できませんでした。"
+        why = "この作品はファイルの変換に失敗したため、本文を収録できなかった。"
     else:
         url = w.external_url() or w.card_url
-        why = "この作品の本文は青空文庫の外部のサイトで公開されているため、この ZIM には収録していません。"
+        why = "この作品の本文は青空文庫の外部のサイトで公開されているため、この ZIM には収録していない。"
     body = (
         site_header(1, crumbs)
         + f'<article class="book external"><div class="metadata"><h1 class="title">{esc(w.full_title)}</h1>'
@@ -396,13 +396,13 @@ def about_page(site: Site) -> str:
 <main class="about">
 <h1>この ZIM について</h1>
 <p>インターネットの電子図書館「<a href="https://www.aozora.gr.jp/">青空文庫</a>」の作品を、オフラインで読むために
-Kiwix 用の ZIM ファイルにまとめたものです。青空文庫の公式配布物ではなく、青空文庫の関与や承認を示すものでもありません。</p>
+Kiwix 用の ZIM ファイルにまとめたものである。青空文庫の公式配布物ではなく、青空文庫の関与や承認を示すものでもない。</p>
 
 <h2>収録の範囲</h2>
 <table class="facts">
 <tr><th>本文を収録した作品</th><td>{counts.get("included", 0):,}</td></tr>
 <tr><th>外部サイトで公開（書誌のみ）</th><td>{counts.get("external", 0):,}</td></tr>
-<tr><th>うち著作権が存続し、自由なライセンスで公開されている作品</th><td>{counts.get("copyrighted_free_license", 0):,}</td></tr>
+<tr><th>うち著作権が存続し、自由な利用許諾で公開されている作品</th><td>{counts.get("copyrighted_free_license", 0):,}</td></tr>
 <tr><th>著作権の存続する作品（未収録）</th><td>{counts.get("copyrighted_excluded", 0):,}</td></tr>
 <tr><th>取得できていない作品（未収録）</th><td>{counts.get("missing", 0):,}</td></tr>
 <tr><th>作家</th><td>{len(site.persons):,}</td></tr>
@@ -410,26 +410,37 @@ Kiwix 用の ZIM ファイルにまとめたものです。青空文庫の公式
 
 <h2>ファイルの取捨と変換</h2>
 <ul>
-<li>作品ごとに、読むためのテキストを一つだけ収録します。青空文庫の XHTML 版があればそれを使い、なければテキスト版（zip 内の .txt）を HTML に変換します。</li>
-<li>zip・エキスパンドブック・PDF などのバイナリ形式は収録しません。挿絵などの図版も省略し、位置に［図版省略］と示しています。</li>
-<li>Shift_JIS のファイルは UTF-8 に変換しました。JIS X 0213 の外字画像は対応する文字に置き換えました。元の説明文は、その文字をクリック（タップ）すると表示されます。スクリプトが動かない閲覧ソフトでは、マウスを重ねると表示されることがあります。</li>
-<li>本文の字句、底本・入力者・校正者・作成日などの記載事項、「青空文庫作成ファイル」の注記は変更していません。各ページ末尾の「この版について」に変換の内容を記しています。</li>
+<li>作品ごとに、読むためのテキストを一つだけ収録する。青空文庫の XHTML 版があればそれを使い、なければテキスト版（zip 内の .txt）を HTML に変換する。</li>
+<li>zip・エキスパンドブック・PDF などのバイナリ形式は収録しない。挿絵などの図版も省略し、位置に［図版省略］と示している。</li>
+<li>Shift_JIS のファイルは UTF-8 に変換した。JIS X 0213 の外字画像は対応する文字に置き換えた。元の説明文は、その文字を押すと出る。スクリプトが動かない閲覧環境では、マウスを重ねると出ることがある。</li>
+<li>本文の字句、底本・入力者・校正者・作成日などの記載事項、「青空文庫作成ファイル」の注記は変更していない。各ページ末尾の「この版について」に変換の内容を記している。</li>
 </ul>
 
 <h2>表示の切り替え</h2>
 <ul>
-<li>作品のページ上部のボタンで、縦書きと横書き、明朝体とゴシック体、文字の大きさを切り替えられます。設定はほかの作品のページにも引き継がれます（閲覧ソフトによっては、終了すると元に戻ります）。</li>
-<li>縦書きでは、マウスのホイール、矢印キー、PageUp・PageDown、スペースキーで読み進められます。Home・End キーで最初と最後に移動します。</li>
-<li>スクリプトが動かない閲覧ソフトでは、ボタンは表示されず、横書きで表示されます。</li>
+<li>作品のページ上部のボタンで、縦書きと横書き、明朝体とゴシック体、文字の大きさを切り替えられる。設定はほかの作品のページにも引き継がれる。</li>
+<li>縦書きでは、本文を右から左へ送って読む。マウスのホイール、矢印キー、PageUp・PageDown、スペースキーで読み進め、Home・End キーで最初と最後に移る。指で操作する画面では、本文を左右になぞる。</li>
+<li>スクリプトが動かない閲覧環境では、ボタンは出ず、横書きで表示される。</li>
 </ul>
+
+<h2>閲覧環境による違い</h2>
+<p>ボタン、縦書き、外字の説明はスクリプトで動く。閲覧環境ごとに次の違いがある（2026 年 12 月時点の各版による）。</p>
+<dl class="platforms">
+<dt>Kiwix Desktop</dt><dd>設定は、アプリを終了すると元に戻る。2.5.1 では暗い配色にならない。</dd>
+<dt>Kiwix（Android）</dt><dd>設定は、ZIM を新しい版に替えても残る。暗い配色は端末の設定に従う。</dd>
+<dt>Kiwix（iOS・macOS）</dt><dd>設定は ZIM ごとに保存され、新しい版の ZIM では元に戻る。目次と図書カードは、アプリが最初から開く。暗い配色は端末の設定に従う。</dd>
+<dt>Kiwix JS（ブラウザー拡張機能・PWA）</dt><dd>スクリプトを止める設定（Restricted mode）では、ボタンが出ず、横書きだけになる。外字の説明は、マウスを重ねると出る。暗い配色は、アプリが色の反転などで付ける。</dd>
+<dt>kiwix-serve（ウェブブラウザー）</dt><dd>すべての機能が使える。設定はブラウザーに保存され、暗い配色はブラウザーの設定に従う。</dd>
+</dl>
+<p>縦書きのとき、アプリ側の目次から見出しへ移動できないことがある。そのときはページ内の目次を使う。</p>
 
 <h2>利用条件</h2>
 <ul>
-<li>著作権の切れた作品は、<a href="https://www.aozora.gr.jp/guide/kijyunn.html">青空文庫収録ファイルの取り扱い規準</a>に従い、自由に複製・再配布できます。</li>
-<li>著作権の存続する作品のうち、著作権者がクリエイティブ・コモンズの「表示」または「表示-継承」ライセンス（CC0 を含む）で公開しているものは収録しています。ライセンスは各作品の底本情報の注記と図書カードに示しています。</li>
-<li>図書カードと作家別作品一覧（書誌データ）は、青空文庫により「クリエイティブ・コモンズ 表示 4.0 国際」で提供されています。出典：青空文庫。</li>
-<li>ページの構成・スタイル・スクリプトは aozora-zim によるもので、MIT ライセンスで公開しています（全文は下記）。</li>
-{"<li>この ZIM には著作権の存続する作品が含まれています。私的使用の範囲を越えて利用・再配布しないでください。</li>" if counts.get("copyrighted_included") else ""}
+<li>著作権の切れた作品は、<a href="https://www.aozora.gr.jp/guide/kijyunn.html">青空文庫収録ファイルの取り扱い規準</a>に従い、自由に複製・再配布できる。</li>
+<li>著作権の存続する作品のうち、著作権者がクリエイティブ・コモンズの「表示」または「表示-継承」ライセンス（CC0 を含む）で公開しているものは収録している。利用条件は各作品の底本情報の注記と図書カードに示している。</li>
+<li>図書カードと作家別作品一覧（書誌データ）は、青空文庫により「クリエイティブ・コモンズ 表示 4.0 国際」で提供されている。出典：青空文庫。</li>
+<li>ページの構成・書式・スクリプトは aozora-zim によるもので、MIT ライセンスで公開している（全文は下記）。</li>
+{"<li>この ZIM には著作権の存続する作品が含まれている。私的使用の範囲を越えて利用・再配布しないこと。</li>" if counts.get("copyrighted_included") else ""}
 </ul>
 
 <h2>データの時点と照合結果</h2>
@@ -437,6 +448,6 @@ Kiwix 用の ZIM ファイルにまとめたものです。青空文庫の公式
 
 <h2>作成</h2>
 <p>aozora-zim {__version__}（作成日 {esc(site.build_date)}）。ソースコード：<a href="{HOMEPAGE}">{HOMEPAGE}</a></p>
-<details class="card"><summary>aozora-zim のライセンス（MIT License）</summary><pre class="license">{esc(_code_license())}</pre></details>
+<details class="card"><summary>aozora-zim の利用許諾（MIT License）</summary><pre class="license">{esc(_code_license())}</pre></details>
 </main>""" + footer(0)
     return layout("この ZIM について", body, 0)

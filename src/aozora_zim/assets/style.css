@@ -5,7 +5,8 @@
 
    Without scripts every page reads horizontally with the static rules below.
    reader.js adds classes to <html> that switch on the rest: az-tate (vertical
-   writing) and az-gothic (gothic typeface), plus the --font-scale property. */
+   writing) and az-gothic (gothic typeface), plus the --font-scale property;
+   on a reading page also az-reading. */
 
 /* The pages are always set as Japanese, whatever language the reader app or
    the system uses (lang="ja" is on <html> and <body>). Each stack lists the
@@ -73,9 +74,19 @@ table.facts, table.card { border-collapse: collapse; margin: .5rem 0 1rem; }
 table.facts th, table.card th { text-align: start; vertical-align: top; color: var(--muted); font-weight: normal; padding: .2rem 1rem .2rem 0; white-space: nowrap; }
 table.facts td, table.card td { padding: .2rem 0; }
 .bio p { margin: .4em 0; }
+main.about table.facts th { white-space: normal; } /* long labels: they wrap on a phone */
+dl.platforms dt { font-weight: bold; margin-top: .6em; }
+dl.platforms dd { margin: .1em 0 0; margin-inline-start: 1.2em; }
 details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0; background: var(--panel); }
 details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
 pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
+/* Touch screens: the summaries and the entries of the table of contents get
+   room for a finger. Block padding is across the line: above and below in
+   horizontal writing, left and right in vertical writing. */
+@media (pointer: coarse) {
+  details.card summary, nav.toc summary { padding-block-start: .3rem; padding-block-end: .3rem; }
+  nav.toc a { display: block; padding-block-start: .35rem; padding-block-end: .35rem; }
+}
 
 /* reading page: sizes inside the article are in em, so the text size
    setting (--font-scale) scales all of it */
@@ -155,6 +166,9 @@ ruby rt { font-size: .5em; }
   border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
 .az-tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .az-tools button:disabled { opacity: .4; cursor: default; }
+@media (pointer: coarse) {
+  .az-tools button { min-height: 2.25rem; padding: .3rem .75rem; }
+}
 
 /* gaiji: the note that names the original character opens on click, tap or hover */
 .gaiji[data-note] { cursor: help; text-decoration: underline dotted; text-decoration-color: var(--muted); }
@@ -176,6 +190,10 @@ html.az-gothic body.reading article.book { font-family: var(--sans); }
    the card and the footer all follow in one line of columns, as in a
    printed book. */
 @media screen {
+  /* With nothing to scroll up and down, a pull would only reload the page
+     (back to the start of the book) or bounce it; a sideways swipe off the
+     header would go back in history. */
+  html.az-tate.az-reading { overscroll-behavior: none; }
   html.az-tate body.reading { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
   html.az-tate body.reading > header.site { flex: none; }
   html.az-tate body.reading > article.book {

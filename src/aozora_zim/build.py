@@ -401,7 +401,7 @@ def _manifest(mirror: Mirror, jobs: list[tuple[int, str, str, str]]) -> dict[str
 def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[int, str]) -> None:
     flavour_note = "著作権の存続する作品を含む私的使用向け版。" if opts.include_copyrighted else ""
     if licenses:
-        flavour_note += "著作権が存続していても、CC BY などの自由なライセンスで公開された作品は収録しています。"
+        flavour_note += "著作権が存続していても、CC BY などの自由な利用許諾で公開された作品は収録している。"
     works_license = "Public Domain"
     if licenses:
         works_license += ", or " + ", ".join(sorted(set(licenses.values()))) + " as stated in each work's colophon"
@@ -411,11 +411,11 @@ def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[
         "Description": "青空文庫の作品をテキストのみで収録した非公式のオフライン版",
         "LongDescription": (
             f"インターネットの電子図書館「青空文庫」で公開されている作品のうち {n:,} 作品を、"
-            "Kiwix で読めるように一冊ずつ HTML にまとめた非公式の ZIM です。"
-            "XHTML 版を UTF-8 に変換し、JIS X 0213 の外字画像を文字に置き換え、図版とバイナリ形式は省略しました。"
-            "作家別・作品別（五十音）・新着の索引、図書カード、全文検索、縦書き表示があります。"
+            "Kiwix で読めるように一冊ずつ HTML にまとめた非公式の ZIM である。"
+            "XHTML 版を UTF-8 に変換し、JIS X 0213 の外字画像を文字に置き換え、図版とバイナリ形式は省略した。"
+            "作家別・作品別（五十音）・新着の索引、図書カード、全文検索、縦書き表示がある。"
             + flavour_note
-            + "書誌データは青空文庫による CC BY 4.0。青空文庫の公式配布物ではありません。"
+            + "書誌データは青空文庫による CC BY 4.0。青空文庫の公式配布物ではない。"
         ),
         "Language": "jpn",
         "Creator": "青空文庫",
