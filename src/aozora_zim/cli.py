@@ -33,9 +33,9 @@ def _parser() -> argparse.ArgumentParser:
                    "in GitHub Actions, then CONTACT in src/aozora_zim/_local.py")
     s.add_argument("--no-persons", action="store_true", help="do not fetch the author pages (biographies)")
     s.add_argument("--cards", action="store_true", help="also fetch the book cards (work descriptions and notes)")
-    s.add_argument("--texts", action="store_true",
-                   help="also fetch the text zips of works that have XHTML (only the .txt travels), "
-                        "to check the text converter against the XHTML; the build does not use them")
+    s.add_argument("--xhtml", action="store_true",
+                   help="also fetch the XHTML of works that have a text zip, to check the text conversion against "
+                        "it; the build reads an XHTML only when the text cannot be had")
     s.add_argument("--no-renewal", action="store_true", help="do not read the index of the renewal site (aozora-renewal.cloud)")
     s.add_argument("--revalidate", type=float, default=0.0, metavar="FRACTION",
                    help="recheck this fraction of the known files with a conditional GET, least recently checked first")
@@ -110,7 +110,7 @@ def cmd_sync(a: argparse.Namespace) -> int:
 
     summary = sync(SyncOptions(
         work_dir=a.work, min_interval=a.interval, contact=a.contact, persons=not a.no_persons, cards=a.cards,
-        texts=a.texts, renewal=not a.no_renewal, revalidate=a.revalidate, only_persons=a.only_persons, limit=a.limit,
+        xhtml=a.xhtml, renewal=not a.no_renewal, revalidate=a.revalidate, only_persons=a.only_persons, limit=a.limit,
         dry_run=a.dry_run, max_minutes=a.max_minutes, fresh=a.fresh, accept_index=a.accept_index,
     ))
     print(json.dumps(summary, ensure_ascii=False, indent=2))

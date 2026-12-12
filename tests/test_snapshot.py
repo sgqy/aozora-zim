@@ -20,6 +20,11 @@ COLOPHON = "<p>本文</p><p>底本：「全集」筑摩書房<br>{extra}</p>"
 CC_BY = "この作品は「クリエイティブ・コモンズ 表示 2.1 日本」（http://creativecommons.org/licenses/by/2.1/jp/）で公開されています。"
 
 
+def xhtml_only(w):
+    """A work whose only file is its XHTML: the snapshots of these tests hold XHTML files."""
+    return replace(w, text=replace(w.text, url=""))
+
+
 def page(extra: str = "") -> bytes:
     return f"<html><body>{COLOPHON.format(extra=extra)}</body></html>".encode("cp932")
 
@@ -29,9 +34,9 @@ def work_dir(tmp_path: Path):
     """Four work files: public domain, copyrighted, copyrighted with CC BY, and one no longer listed."""
     root = tmp_path / "work"
     catalog = make_catalog(
-        make_work(1),
-        replace(make_work(2), copyrighted=True),
-        replace(make_work(3, pid=2), copyrighted=True),
+        xhtml_only(make_work(1)),
+        replace(xhtml_only(make_work(2)), copyrighted=True),
+        replace(xhtml_only(make_work(3, pid=2)), copyrighted=True),
     )
     mirror, state = Mirror(root / "mirror"), State(root / "state.sqlite")
     bodies = {1: page(), 2: page(), 3: page(CC_BY), 4: page()}

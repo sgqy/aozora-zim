@@ -43,10 +43,11 @@ def text_zip(name: str = "99999_ruby.txt") -> bytes:
     return data.getvalue()
 
 
-def make_mirror(root: Path, xhtml_missing: bool = False) -> None:
-    """The real catalog row of 〔雨ニモマケズ〕 with its XHTML, plus a made-up work that only has a text zip.
+def make_mirror(root: Path, both: bool = False) -> None:
+    """The real catalog row of 〔雨ニモマケズ〕 with its XHTML (the mirror lacks its text zip), plus a
+    made-up work that only has a text zip.
 
-    With ``xhtml_missing`` there is a third work whose XHTML the mirror lacks, but not its text zip.
+    With ``both`` there is a third work, and the mirror has its text zip and an XHTML file.
     """
     mirror = Mirror(root / "mirror")
     text = (FIXTURES / "catalog_45630.csv").read_text(encoding="utf-8")
@@ -59,7 +60,7 @@ def make_mirror(root: Path, xhtml_missing: bool = False) -> None:
     writer = csv.DictWriter(out, fieldnames=list(rows[0]), quoting=csv.QUOTE_ALL, lineterminator="\r\n")
     writer.writeheader()
     writer.writerows([rows[0], extra])
-    if xhtml_missing:
+    if both:
         third = dict(extra)
         third.update({"作品ID": "099998", "作品名": "てすとの続き", "作品名読み": "てすとのつづき",
                       "ソート用読み": "てすとのつづき", "図書カードURL": f"{OLD_BASE}cards/000081/card99998.html",
@@ -67,6 +68,7 @@ def make_mirror(root: Path, xhtml_missing: bool = False) -> None:
                       "テキストファイルURL": f"{OLD_BASE}cards/000081/files/99998_ruby_1.zip"})
         writer.writerow(third)
         mirror.write(third["テキストファイルURL"], text_zip("99998_ruby.txt"))
+        mirror.write(third["XHTML/HTMLファイルURL"], (FIXTURES / "45630_23908.html").read_bytes())
     index = io.BytesIO()
     with zipfile.ZipFile(index, "w") as zf:
         zf.writestr("list_person_all_extended_utf8.csv", out.getvalue().encode("utf-8-sig"))
@@ -83,6 +85,7 @@ def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
 
     assert report["failures"] == []
     assert report["counts"]["included"] == 2
+    assert report["read_from"] == {"xhtml": 1, "textzip": 1}  # 〔雨ニモマケズ〕: the mirror has no text zip
     assert Path(report["zim"]).name == "aozorabunko_ja_all_nopic_2026-12.zim"
     saved = json.loads(Path(report["zim"]).with_suffix(".report.json").read_text(encoding="utf-8"))
     assert saved["inputs"] == report["inputs"]
@@ -114,27 +117,27 @@ def test_build_writes_a_readable_zim(tmp_path, monkeypatch, tiny_font):
         shutil.copy(report["zim"], keep)
 
 
-def test_a_work_without_its_xhtml_is_read_from_its_text(tmp_path, monkeypatch, tiny_font):
+def test_the_text_is_read_even_where_there_is_an_xhtml(tmp_path, monkeypatch, tiny_font):
     work = tmp_path / "work"
-    make_mirror(work, xhtml_missing=True)
+    make_mirror(work, both=True)
     monkeypatch.setattr(fonts, "fetch", lambda cache: {s.role: tiny_font for s in fonts.SOURCES})
     report = build(BuildOptions(work_dir=work, out_dir=tmp_path / "out", workers=1, date="2026-12-12", fonts=False))
     assert report["counts"]["included"] == 3
-    assert report["counts"]["text_for_missing_xhtml"] == 1
+    assert report["read_from"] == {"xhtml": 1, "textzip": 2} and report["fallbacks"] == []
     page = bytes(Archive(Path(report["zim"])).get_entry_by_path("book/99998").get_item().content).decode("utf-8")
-    assert "試験用の文章" in page
+    assert "試験用の文章" in page and "雨ニモマケズ" not in page
+    assert "99998_ruby_1.zip" in page  # この版について names the file the page was made from
 
 
 def test_a_file_that_does_not_convert_gives_way_to_the_next(tmp_path):
-    broken = tmp_path / "99999_1.html"
-    broken.write_bytes(b"")  # lxml: "Document is empty"
-    text = tmp_path / "99999_ruby_1.zip"
-    text.write_bytes(text_zip())
+    broken = tmp_path / "99999_ruby_1.zip"
+    broken.write_bytes(b"not a zip")
+    xhtml_url = f"{OLD_BASE}cards/000081/files/45630_23908.html"
     build_module._init_worker({"listed": set(), "persons": set(), "by_file": {}})
     wid, kind, conv, error = build_module._convert(
-        (99999, [("xhtml", str(broken), f"{OLD_BASE}cards/000081/files/99999_1.html"), ("textzip", str(text), TEXT_URL)]))
-    assert (wid, kind) == (99999, "textzip")
-    assert conv is not None and "試験用の文章" in conv.plain
-    assert error is not None and error.startswith("xhtml: ")
-    _, kind, conv, error = build_module._convert((99999, [("xhtml", str(broken), TEXT_URL)]))
-    assert kind is None and conv is None and error.startswith("xhtml: ")
+        (45630, [("textzip", str(broken), TEXT_URL), ("xhtml", str(FIXTURES / "45630_23908.html"), xhtml_url)]))
+    assert (wid, kind) == (45630, "xhtml")
+    assert conv is not None and "雨ニモマケズ" in conv.plain
+    assert error is not None and error.startswith("textzip: BadZipFile")
+    _, kind, conv, error = build_module._convert((45630, [("textzip", str(broken), TEXT_URL)]))
+    assert kind is None and conv is None and error.startswith("textzip: ")

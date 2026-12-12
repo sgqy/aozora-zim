@@ -238,8 +238,6 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         if opts.limit is not None and len(included) >= opts.limit:
             counts["over_limit"] += 1
             continue
-        if present[0][0] != forms[0][0]:
-            counts["text_for_missing_xhtml"] += 1
         included[wid] = w
         jobs.append((wid, [(kind, str(path), ref.url) for kind, ref, path in present]))
         if wid in licenses:
@@ -279,6 +277,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     stats: Counter[str] = Counter()
     failures: list[tuple[int, str]] = []
     fallbacks: list[tuple[int, str]] = []  # works read from a later file because an earlier one failed
+    read_from: Counter[str] = Counter()  # the kind of file each page was made from
     colophon_mismatch: list[int] = []
     worker_ctx = {
         "listed": set(site.listed),
@@ -290,7 +289,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     try:
         with _native_stdout_to_stderr():
             font_sizes = _write(out, opts, site, jobs, worker_ctx, build_date, stats, failures, fallbacks,
-                                colophon_mismatch, font_files)
+                                read_from, colophon_mismatch, font_files)
     except BaseException:
         _remove_outputs(out)  # libzim finishes the file even when the build fails: do not leave half a ZIM
         raise
@@ -310,6 +309,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         "conversion": dict(stats),
         "fonts": font_sizes,
         "failures": failures,
+        "read_from": dict(read_from),
         "fallbacks": fallbacks,
         "colophon_date_mismatch": colophon_mismatch,
         "merge": {k: len(v) for k, v in merge_info.items()},
@@ -355,7 +355,8 @@ def _remove_outputs(out: Path, keep_zim: bool = False) -> None:
 
 def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[Job],
            worker_ctx: dict[str, Any], build_date: str, stats: Counter[str], failures: list[tuple[int, str]],
-           fallbacks: list[tuple[int, str]], colophon_mismatch: list[int], font_files: dict[str, Path]) -> dict[str, int]:
+           fallbacks: list[tuple[int, str]], read_from: Counter[str], colophon_mismatch: list[int],
+           font_files: dict[str, Path]) -> dict[str, int]:
     """Write the ZIM. Returns the size of each embedded font."""
     catalog, included, external, persons = site.catalog, site.included, site.external, site.persons
     creator = Creator(str(out)).config_indexing(opts.fulltext, "jpn").config_nbworkers(max(2, opts.workers))
@@ -392,6 +393,7 @@ def _write(out: Path, opts: BuildOptions, site: pages.Site, jobs: list[Job],
                 if error:
                     fallbacks.append((wid, error))
                     print(f"  read from the {kind} instead: {wid} {error}", file=sys.stderr)
+                read_from[kind] += 1
                 stats.update(conv.stats)
                 stats["legacy_html"] += conv.legacy
                 ref = w.html if kind == "xhtml" else w.text

@@ -4,15 +4,19 @@
 
 ## 每部作品只收一份正文
 
-青空文库的图书卡片（図書カード）通常列出三种文件：文本版 zip、XHTML 版，有时还有エキスパンドブック（`.ebk`）、PDF 等。ZIM 是给人直接阅读的，所以每部作品只收一份 HTML 正文，按下面的顺序选：
+青空文库的图书卡片（図書カード）通常列出三种文件：文本版 zip、XHTML 版，有时还有エキスパンドブック（`.ebk`）、PDF 等。ZIM 是给人直接阅读的，所以每部作品只收一份 HTML 正文。
 
-1. 站内有 XHTML/HTML 版：用它。2026-08 的索引里有 17,608 部。
-2. 站内没有 XHTML，但有文本版 zip：只取 zip 里的 `.txt`，转成 HTML，方法见下文“文本版的转换”一节。这类有 19 部，多是 XHTML 放在 puboo.jp 等外部网站的绘本。
+我们以文本版为准。文本版是志愿者录入、校对的原稿，XHTML 是青空文库用转换脚本从它生成的，没有人手工编写。所以按下面的顺序选：
+
+1. 站内有文本版 zip：只取 zip 里的 `.txt`，转成 HTML，方法见下文“文本版的转换”一节。2026-12 的索引里有 17,626 部。
+2. 站内没有文本版 zip，但有 XHTML/HTML 版：用它。这样的只有 1 部。
 3. 站内两种都没有：只生成一页书目，标“外部サイト”，附在线链接。
 
-镜像里没有 XHTML（例如下载失败），或者 XHTML 转换出错时，只要镜像里有这部作品的文本版 zip，就改用文本版。前一种情况记在构建报告的 `counts.text_for_missing_xhtml`，后一种记在 `fallbacks`，附上出错原因。XHTML 下载失败时，同步会在下次运行时抓这部作品的文本版 zip；加 `--texts` 则抓所有作品的文本版，见 [incremental.md](incremental.md)。
+镜像里没有文本版（例如下载失败），或者文本版读不出、转换出错时，只要镜像里有这部作品的 XHTML，就改用 XHTML。构建报告的 `read_from` 记着每种文件各用了多少部，转换出错改用 XHTML 的作品记在 `fallbacks`，附上出错原因。文本版下载失败时，同步会在下次运行时抓这部作品的 XHTML；加 `--xhtml` 则抓所有作品的 XHTML，用来核对文本版的转换，见 [incremental.md](incremental.md)。
 
-zip、`.ebk`、PDF 和插图图片都不进 ZIM。第 2 种情况用 HTTP Range 只传 `.txt` 那一段，插图根本不下载，做法见 [incremental.md](incremental.md) 的“文本版 zip”一节。
+同时有两种文件的 17,607 部里，两者的最终更新日相同的有 17,262 部，文本版较新的 263 部，XHTML 较新的 82 部。
+
+zip、`.ebk`、PDF 和插图图片都不进 ZIM。文本版 zip 用 HTTP Range 只传 `.txt` 那一段，插图根本不下载，做法见 [incremental.md](incremental.md) 的“文本版 zip”一节。
 
 ## 著作权
 
@@ -129,7 +133,7 @@ uv run python scripts/make_gaiji_table.py <aozora-proof 的目录>
 1. `t2hs.py` 把文本转成 t2hs.rb 会生成的 XHTML。
 2. 这份 XHTML 和官方文件一样，经过 `convert.convert_work_html`。
 
-两种来源因此得到同样的页面结构。`t2hs.py` 移植自 [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) 里保存的 t2hs.rb，带变音符号的字母表和装饰注记表也取自那里。两者都按 CC0 1.0 发布。aozora2html 在 2015 年以后改过一些行为，凡是和已发布文件不符的，我们按 t2hs.rb 和已发布文件来做。测试用例大多取自 aozora2html 的测试，在 `tests/test_t2hs.py`。
+两种来源因此得到同样的页面结构。改用 XHTML 的少数作品，页面和其他作品没有区别。`t2hs.py` 移植自 [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) 里保存的 t2hs.rb，带变音符号的字母表和装饰注记表也取自那里。两者都按 CC0 1.0 发布。aozora2html 在 2015 年以后改过一些行为，凡是和已发布文件不符的，我们按 t2hs.rb 和已发布文件来做。测试用例大多取自 aozora2html 的测试，在 `tests/test_t2hs.py`。
 
 t2hs.rb 遇到格式错误会停止转换，有些情况还会崩溃，例如注记跨行、区块注记没有关闭、未知的标题级别。`t2hs.py` 改为记一条警告，然后接着转换：
 

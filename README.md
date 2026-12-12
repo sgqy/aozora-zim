@@ -12,7 +12,7 @@ As of 2026-12-12, both sites (the old www.aozora.gr.jp and the renewal www.aozor
 
 ## What the ZIM holds
 
-- One page per work: the XHTML edition where there is one, otherwise the text edition turned into HTML. No zip, PDF or illustrations.
+- One page per work, made from its text edition (青空文庫形式), which is what the volunteers typed and proofread, the way Aozora Bunko's own converter makes its XHTML. The XHTML edition is read only where the text cannot be had. No zip, PDF or illustrations.
 - The text in UTF-8. Gaiji images, and gaiji notes that give a code, become the characters they stand for. Ruby is kept.
 - Indexes by author, by title (in gojūon order) and of new works; the book cards; a full-text index.
 - On the page of a work, a settings menu (表示設定) switches between vertical and horizontal writing and changes the typeface, ruby, text size and colours.
@@ -28,11 +28,11 @@ The pages are in Japanese. The about page ends with a short summary in English.
 - At least 1 s between the starts of two requests (`--interval`). After each request, at least as long again as it took: a slower server makes the crawl slower. Both waits get 0–20 % of jitter.
 - Conditional requests (`If-None-Match`, `If-Modified-Since`): an unchanged file costs a 304.
 - `robots.txt` is read first on each host, and its `Disallow`, `Crawl-delay` and `Request-rate` are obeyed.
-- The 19 works that exist only as text come in zips with illustrations. HTTP Range requests fetch only the `.txt` inside.
+- The texts come in zips, some of them with illustrations. HTTP Range requests fetch only the `.txt` inside.
 - The User-Agent starts with `aozora-zim/<version>` and carries a contact: the repository URL in GitHub Actions; elsewhere `--contact`, `$AOZORA_ZIM_CONTACT`, or `CONTACT` in `src/aozora_zim/_local.py` (a file git and Docker ignore).
 - A sync stops before it fetches anything when the index changed far more than usual, or when it would download more than 500 files the mirror lacks (unless `--fresh`).
 
-A first full sync is about 19,000 requests, some 6 hours. A scheduled run (once a day at 03:23 JST, off by default) reads the indexes, fetches what is new or changed, and rechecks 1 % of the known files with conditional requests: about 180 requests and 3–4 minutes on a day without updates. Details are in [docs/incremental.md](docs/incremental.md) and [docs/publishing.md](docs/publishing.md).
+A first full sync is about 20,000 requests, some 6 hours. A scheduled run (once a day at 03:23 JST, off by default) reads the indexes, fetches what is new or changed, and rechecks 1 % of the known files with conditional requests: about 180 requests and 3–4 minutes on a day without updates. Details are in [docs/incremental.md](docs/incremental.md) and [docs/publishing.md](docs/publishing.md).
 
 ## Running it
 
@@ -94,7 +94,7 @@ The snapshot lives in a draft release, which only users with write access can se
 
 | Command | What it does | Common options |
 |---|---|---|
-| `sync` | Check the indexes; fetch new, changed or missing files | `--revalidate`, `--max-minutes`, `--only-persons`, `--cards`, `--texts`, `--dry-run`, `--fresh`, `--accept-index` |
+| `sync` | Check the indexes; fetch new, changed or missing files | `--revalidate`, `--max-minutes`, `--only-persons`, `--cards`, `--xhtml`, `--dry-run`, `--fresh`, `--accept-index` |
 | `build` | Build the ZIM and its report from the mirror | `--publisher`, `--date`, `--no-fonts`, `--no-fulltext`, `--include-copyrighted` (private use only) |
 | `check` | Check a ZIM with zimcheck in Docker | |
 | `serve` | Serve the ZIMs in `out/` with kiwix-serve in Docker | `--port`, `--stop` |
@@ -157,9 +157,9 @@ aozora-zim は、青空文庫の作品をオフライン閲覧ソフト [Kiwix](
 - 接続は 1 本だけで、リクエストの開始間隔は 1 秒以上あけます。応答が遅いときは、その分だけ間隔を広げます。
 - 前に取得したファイルには条件付きリクエストを使い、変更がなければ本文を受け取りません。
 - robots.txt に従います。
-- テキスト版しかない作品の zip は、Range リクエストでテキストの部分だけを取得します。
+- 作品のテキストは zip で取得します。Range リクエストでテキストの部分だけを受け取り、挿絵は受け取りません。
 - User-Agent は `aozora-zim/バージョン` で始まり、運用者の連絡先（GitHub Actions ではこのリポジトリの URL）を含みます。
-- 初回の全件取得は約 19,000 リクエスト、約 6 時間です。定期実行を有効にした場合は 1 日 1 回、日本時間の午前 3 時 23 分に動きます。索引を確かめて新しいものと変わったものを取得し、あわせて既知のファイルの 1% を条件付きリクエストで確かめます。更新のない日は約 180 リクエスト、3～4 分で終わります。
+- 初回の全件取得は約 20,000 リクエスト、約 6 時間です。定期実行を有効にした場合は 1 日 1 回、日本時間の午前 3 時 23 分に動きます。索引を確かめて新しいものと変わったものを取得し、あわせて既知のファイルの 1% を条件付きリクエストで確かめます。更新のない日は約 180 リクエスト、3～4 分で終わります。
 
 公開する ZIM には、著作権の切れた作品と、奥付で CC BY などの自由な利用を認めている作品だけを収録します。図書カードなどの書誌データは、CC BY 4.0 に従って出典を示しています。
 

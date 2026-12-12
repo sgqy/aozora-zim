@@ -1,5 +1,6 @@
 """The planning side of sync: what gets fetched, and why."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from aozora_zim.catalog import Catalog, Credit, FileRef, Person, Work
@@ -43,41 +44,41 @@ def test_plan_fetches_missing_and_changed_files_only(tmp_path):
     cat = make_catalog(make_work(1), make_work(2), make_work(3))
     # pretend 1 and 2 were fetched before with the dates the index had then
     for wid in (1, 2):
-        ref = cat.works[wid].html
+        ref = cat.works[wid].text
         s.mirror.write(ref.url, b"x")
-        s.state.upsert_resource(ref.url, kind="xhtml", work_id=wid, sha256="h", csv_date=ref.date, csv_revision="0")
+        s.state.upsert_resource(ref.url, kind="textzip", work_id=wid, sha256="h", csv_date=ref.date, csv_revision="0")
     cat.works[2] = make_work(2, date="2021-05-05", rev="1")  # the index now declares a revision
-    tasks = {t.work_id: t.reasons for t in s.plan(cat, set())}
-    assert tasks == {2: ["index_changed"], 3: ["missing"]}
+    tasks = {t.work_id: (t.kind, t.reasons) for t in s.plan(cat, set())}
+    assert tasks == {2: ("textzip", ["index_changed"]), 3: ("textzip", ["missing"])}
     s.state.close()
     s.client.close()
 
 
-def test_texts_bring_the_text_zips_of_works_read_from_xhtml_last(tmp_path):
-    cat = make_catalog(make_work(1), make_work(2))
+def test_xhtml_brings_the_official_pages_last(tmp_path):
+    cat = make_catalog(make_work(1), make_work(2), replace(make_work(3), text=replace(make_work(3).text, url="")))
     s = syncer(tmp_path)
-    assert [t.kind for t in s.plan(cat, set())] == ["xhtml", "xhtml"]
+    assert [(t.kind, t.work_id) for t in s.plan(cat, set())] == [("textzip", 1), ("textzip", 2), ("xhtml", 3)]
     s.state.close()
     s.client.close()
-    s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, texts=True))
-    ref = cat.works[2].text
+    s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, xhtml=True))
+    ref = cat.works[2].html
     s.mirror.write(ref.url, b"x")
-    s.state.upsert_resource(ref.url, kind="textzip", work_id=2, sha256="h", csv_date=ref.date, csv_revision="0")
+    s.state.upsert_resource(ref.url, kind="xhtml", work_id=2, sha256="h", csv_date=ref.date, csv_revision="0")
     tasks = s.plan(cat, set())
     assert [(t.kind, t.work_id, t.reasons) for t in tasks] == [
-        ("xhtml", 1, ["missing"]), ("xhtml", 2, ["missing"]), ("textzip", 1, ["missing"])]
-    assert tasks[2].url == cat.works[1].text.url
+        ("textzip", 1, ["missing"]), ("textzip", 2, ["missing"]), ("xhtml", 3, ["missing"]), ("xhtml", 1, ["missing"])]
+    assert tasks[3].url == cat.works[1].html.url
     s.state.close()
     s.client.close()
 
 
-def test_the_text_stands_in_for_an_xhtml_that_failed(tmp_path):
+def test_the_xhtml_stands_in_for_a_text_that_failed(tmp_path):
     cat = make_catalog(make_work(1), make_work(2))
     s = syncer(tmp_path)
-    s.state.upsert_resource(cat.works[1].html.url, kind="xhtml", work_id=1, failures=1, retry_after="2999-01-01")
+    s.state.upsert_resource(cat.works[1].text.url, kind="textzip", work_id=1, failures=1, retry_after="2999-01-01")
     tasks = s.plan(cat, set())
     assert [(t.kind, t.work_id, t.reasons) for t in tasks] == [
-        ("textzip", 1, ["missing", "xhtml_unavailable"]), ("xhtml", 2, ["missing"])]
+        ("xhtml", 1, ["missing", "textzip_unavailable"]), ("textzip", 2, ["missing"])]
     s.state.close()
     s.client.close()
 
@@ -86,9 +87,9 @@ def test_revalidation_picks_oldest_checked_files(tmp_path):
     s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, revalidate=0.5))
     cat = make_catalog(*(make_work(i) for i in range(1, 5)))
     for wid in range(1, 5):
-        ref = cat.works[wid].html
+        ref = cat.works[wid].text
         s.mirror.write(ref.url, b"x")
-        s.state.upsert_resource(ref.url, kind="xhtml", work_id=wid, sha256="h", csv_date=ref.date,
+        s.state.upsert_resource(ref.url, kind="textzip", work_id=wid, sha256="h", csv_date=ref.date,
                                 csv_revision="0", validated_at=f"2026-01-0{wid}T00:00:00Z")
     tasks = s.plan(cat, set())
     assert [(t.work_id, t.reasons) for t in tasks] == [(1, ["revalidate"]), (2, ["revalidate"])]

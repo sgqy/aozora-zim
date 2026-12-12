@@ -161,7 +161,7 @@ class SyncOptions:
     contact: str | None = None
     persons: bool = True
     cards: bool = False
-    texts: bool = False  # also the text zips of works read from XHTML, to check the text converter against them
+    xhtml: bool = False  # also the XHTML of works read from their text, to check the text conversion against it
     renewal: bool = True
     revalidate: float = 0.0
     only_persons: set[int] | None = None
@@ -580,39 +580,34 @@ class Syncer:
 
         for wid in work_ids:
             w = catalog.works[wid]
-            main = w.main_file()
-            if main:
-                kind, ref = main
+            forms = w.files()  # the text zip, then the XHTML
+            for i, (kind, ref) in enumerate(forms):
+                if i:
+                    # a later form is fetched when the one before it could not be had (the build reads it
+                    # instead), or for --xhtml, after everything else
+                    before_kind, before = forms[i - 1]
+                    bres = self.state.resource(before.url)
+                    stand_in = bool(bres and bres["failures"]) and not self.mirror.exists(before.url)
+                    if not (stand_in or self.opts.xhtml):
+                        continue
                 res = self.state.resource(ref.url)
-                reasons = []
                 if res is None or res["sha256"] is None:
-                    reasons.append("missing")
-                elif not self.mirror.exists(ref.url) and not (res["withheld"] and w.copyrighted):
-                    reasons.append("missing")  # gone, or withheld while copyrighted and now free
-                elif (res["csv_date"], res["csv_revision"]) != (ref.date, ref.revision):
-                    reasons.append("index_changed")
-                if reasons:
-                    planned.add(ref.url)
-                    if not waits(res, wid in changed_works):
-                        tasks.append(Task(ref.url, kind, 0, reasons, work_id=wid, ref=ref,
-                                          need_body=reasons == ["missing"]))
-            if main and main[0] == "xhtml" and w.text.on_aozora and w.text.url.lower().endswith(".zip"):
-                # the text the XHTML was made from. The build reads it only when the mirror lacks the
-                # XHTML, so it is fetched when the XHTML could not be had, or for --texts (last)
-                xres = self.state.resource(main[1].url)
-                stand_in = bool(xres and xres["failures"]) and not self.mirror.exists(main[1].url)
-                ref = w.text
-                res = self.state.resource(ref.url)
-                if res is None or res["sha256"] is None or not self.mirror.exists(ref.url):
                     reason = "missing"
+                elif not self.mirror.exists(ref.url) and not (res["withheld"] and w.copyrighted):
+                    reason = "missing"  # gone, or withheld while copyrighted and now free
                 elif (res["csv_date"], res["csv_revision"]) != (ref.date, ref.revision):
                     reason = "index_changed"
                 else:
-                    reason = ""
-                if reason and (stand_in or self.opts.texts) and not waits(res, wid in changed_works):
-                    reasons = [reason, "xhtml_unavailable"] if stand_in else [reason]
-                    tasks.append(Task(ref.url, "textzip", 0 if stand_in else 4, reasons, work_id=wid, ref=ref,
-                                      need_body=reason == "missing"))
+                    continue
+                planned.add(ref.url)
+                if waits(res, wid in changed_works):
+                    continue
+                if i and stand_in:
+                    reasons, priority = [reason, f"{before_kind}_unavailable"], 0
+                else:
+                    reasons, priority = [reason], 4 if i else 0
+                tasks.append(Task(ref.url, kind, priority, reasons, work_id=wid, ref=ref,
+                                  need_body=reason == "missing"))
             if self.opts.cards and w.card_url:
                 res = self.state.resource(w.card_url)
                 if res is None or not self.mirror.exists(w.card_url):

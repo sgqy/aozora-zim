@@ -372,9 +372,9 @@ def conversion_note(w: Work, kind: str) -> str:
     ref = w.html if kind == "xhtml" else w.text
     date = f"（最終更新日 {esc(ref.date)}）" if ref.date else ""
     what = "XHTML ファイル" if kind == "xhtml" else "テキストファイル"
-    rest = "注記の一部は、元のファイルの書き方のまま表示している。" if kind == "textzip" else ""
     return (f'<aside class="conversion"><h2>この版について</h2>'
-            f"<p>青空文庫の{what} {ext_link(ref.url, ref.basename)}{date} から作った。{rest}</p></aside>")
+            f"<p>青空文庫の{what} {ext_link(ref.url, ref.basename)}{date} から作った。"
+            "注記の一部は、元のファイルの書き方のまま表示している。</p></aside>")
 
 
 _LICENSE_NAMES = {"by": "表示", "by-sa": "表示-継承"}
@@ -432,7 +432,7 @@ def external_book_page(site: Site, w: Work, failed: bool = False) -> str:
     authors = site.authors_of(w)
     crumbs = [(p.display_name, f"../person/{p.id}") for p in authors[:2]] + [(w.title, None)]
     if failed:
-        url = (w.main_file() or ("", w.html))[1].url or w.card_url
+        url = (w.html.url if w.html.on_aozora else "") or w.card_url  # the XHTML can be read in a browser
         why = "この作品はファイルの変換に失敗したため、本文を収録できなかった。"
     else:
         url = w.external_url() or w.card_url

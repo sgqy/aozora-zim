@@ -126,16 +126,21 @@ class Work:
         return f"{self.title}　{self.subtitle}" if self.subtitle else self.title
 
     def files(self) -> list[tuple[str, FileRef]]:
-        """The files on Aozora the work can be read from, best first: the XHTML, then the text zip."""
+        """The files on Aozora the work can be read from, best first.
+
+        The text zip comes first: the text is what volunteers typed and proofread, and
+        the XHTML is made from it by a program (t2hs.rb). The XHTML is read only when
+        there is no text zip, or when the text cannot be had or read.
+        """
         out = []
-        if self.html.on_aozora:
-            out.append(("xhtml", self.html))
         if self.text.on_aozora and self.text.url.lower().endswith(".zip"):
             out.append(("textzip", self.text))
+        if self.html.on_aozora:
+            out.append(("xhtml", self.html))
         return out
 
     def main_file(self) -> tuple[str, FileRef] | None:
-        """The file to read the work from: Aozora XHTML first, then the Aozora text zip."""
+        """The file to read the work from: the first of files()."""
         files = self.files()
         return files[0] if files else None
 
