@@ -596,9 +596,12 @@ class Syncer:
                     if not waits(res, wid in changed_works):
                         tasks.append(Task(ref.url, kind, 0, reasons, work_id=wid, ref=ref,
                                           need_body=reasons == ["missing"]))
-            if self.opts.texts and main and main[0] == "xhtml" and w.text.on_aozora \
-                    and w.text.url.lower().endswith(".zip"):
-                ref = w.text  # the text the XHTML was made from: the build does not read it
+            if main and main[0] == "xhtml" and w.text.on_aozora and w.text.url.lower().endswith(".zip"):
+                # the text the XHTML was made from. The build reads it only when the mirror lacks the
+                # XHTML, so it is fetched when the XHTML could not be had, or for --texts (last)
+                xres = self.state.resource(main[1].url)
+                stand_in = bool(xres and xres["failures"]) and not self.mirror.exists(main[1].url)
+                ref = w.text
                 res = self.state.resource(ref.url)
                 if res is None or res["sha256"] is None or not self.mirror.exists(ref.url):
                     reason = "missing"
@@ -606,8 +609,9 @@ class Syncer:
                     reason = "index_changed"
                 else:
                     reason = ""
-                if reason and not waits(res, wid in changed_works):
-                    tasks.append(Task(ref.url, "textzip", 4, [reason], work_id=wid, ref=ref,
+                if reason and (stand_in or self.opts.texts) and not waits(res, wid in changed_works):
+                    reasons = [reason, "xhtml_unavailable"] if stand_in else [reason]
+                    tasks.append(Task(ref.url, "textzip", 0 if stand_in else 4, reasons, work_id=wid, ref=ref,
                                       need_body=reason == "missing"))
             if self.opts.cards and w.card_url:
                 res = self.state.resource(w.card_url)

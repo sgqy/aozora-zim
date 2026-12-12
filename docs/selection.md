@@ -10,7 +10,7 @@
 2. 站内没有 XHTML，但有文本版 zip：只取 zip 里的 `.txt`，转成 HTML。这类有 19 部，多是 XHTML 放在 puboo.jp 等外部网站的绘本。
 3. 站内两种都没有：只生成一页书目，标“外部サイト”，附在线链接。
 
-镜像里没有 XHTML（例如下载失败），或者 XHTML 转换出错时，只要镜像里有这部作品的文本版 zip，就改用文本版。前一种情况记在构建报告的 `counts.text_for_missing_xhtml`，后一种记在 `fallbacks`，附上出错原因。有 XHTML 的作品，文本版 zip 要在同步时加 `--texts` 才会下载。
+镜像里没有 XHTML（例如下载失败），或者 XHTML 转换出错时，只要镜像里有这部作品的文本版 zip，就改用文本版。前一种情况记在构建报告的 `counts.text_for_missing_xhtml`，后一种记在 `fallbacks`，附上出错原因。XHTML 下载失败时，同步会在下次运行时抓这部作品的文本版 zip；加 `--texts` 则抓所有作品的文本版，见 [incremental.md](incremental.md)。
 
 zip、`.ebk`、PDF 和插图图片都不进 ZIM。第 2 种情况用 HTTP Range 只传 `.txt` 那一段，插图根本不下载，做法见 [incremental.md](incremental.md) 的“文本版 zip”一节。
 

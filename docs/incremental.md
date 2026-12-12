@@ -115,7 +115,9 @@ CI 的快照不带受著作权保护的作品文件，状态库里只留它们�
 - 遇到跳转，每跳一次都按上面的间隔等待，最多跟 5 次，只跟到青空文库的两个馆。
 - User-Agent 是 `aozora-zim/0.1.0 (offline Kiwix ZIM builder; 1 req/s; conditional GET)`，后面接 `contact:` 和运行者的联系方式。
 - 只抓 ZIM 用得上的文件：XHTML、19 个只有文本版的 zip（只取其中的 `.txt`）、作家页。图书卡片要加 `--cards` 才抓。
-- 有 XHTML 的作品，文本 zip 要加 `--texts` 才抓，同样只取 `.txt`。构建不读它们，它们只用来拿官方 XHTML 核对我们的文本转换。这些请求排在所有其他文件之后。
+- 有 XHTML 的作品，文本 zip 平时不抓。两种情况例外，都只取 `.txt`：
+  - XHTML 下载失败、镜像里也没有它：下次运行抓这部作品的文本 zip，排在最前，原因记 `xhtml_unavailable`。构建时用它代替 XHTML。
+  - 加了 `--texts`：抓所有这类文本 zip，排在所有其他文件之后。它们用来拿官方 XHTML 核对我们的文本转换，构建只在缺 XHTML 时才读。
 
 联系方式按下面的顺序取，取到一个就停。都没有时，User-Agent 不带联系方式。
 

@@ -71,6 +71,17 @@ def test_texts_bring_the_text_zips_of_works_read_from_xhtml_last(tmp_path):
     s.client.close()
 
 
+def test_the_text_stands_in_for_an_xhtml_that_failed(tmp_path):
+    cat = make_catalog(make_work(1), make_work(2))
+    s = syncer(tmp_path)
+    s.state.upsert_resource(cat.works[1].html.url, kind="xhtml", work_id=1, failures=1, retry_after="2999-01-01")
+    tasks = s.plan(cat, set())
+    assert [(t.kind, t.work_id, t.reasons) for t in tasks] == [
+        ("textzip", 1, ["missing", "xhtml_unavailable"]), ("xhtml", 2, ["missing"])]
+    s.state.close()
+    s.client.close()
+
+
 def test_revalidation_picks_oldest_checked_files(tmp_path):
     s = Syncer(SyncOptions(work_dir=tmp_path, persons=False, revalidate=0.5))
     cat = make_catalog(*(make_work(i) for i in range(1, 5)))
