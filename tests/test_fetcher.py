@@ -1,12 +1,15 @@
 """Politeness rules of the HTTP client, checked against a mock server."""
 
+import contextlib
+import http.server
+import threading
 import time
 
 import httpx
 import pytest
 
 from aozora_zim import fetcher
-from aozora_zim.fetcher import Disallowed, FetchError, PoliteClient, Refused, RobotsUnavailable, ServerTrouble
+from aozora_zim.fetcher import Abandoned, Disallowed, FetchError, PoliteClient, Refused, RobotsUnavailable, ServerTrouble
 
 
 def without_robots(handler) -> httpx.MockTransport:
@@ -84,6 +87,130 @@ def test_gives_up_and_stops_the_run(monkeypatch):
         c.fetch("https://example.test/a")  # 2 failures: one URL gives up
     with pytest.raises(ServerTrouble):
         c.fetch("https://example.test/b")  # the 3rd failure in a row stops everything
+
+
+def _trickle(parts: list[bytes], pause: float):
+    """A body that comes one part at a time, ``pause`` seconds apart."""
+    for part in parts:
+        time.sleep(pause)
+        yield part
+
+
+def test_a_body_that_comes_too_slowly_is_dropped_and_the_crawl_goes_on():
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/slow":
+            return httpx.Response(200, content=_trickle([b"x"] * 100, 0.05))
+        return httpx.Response(200, content=b"ok")
+
+    c = client(handler, min_interval=0, low_speed=1000, low_speed_time=0.3)
+    started = time.monotonic()
+    with pytest.raises(Abandoned):
+        c.fetch("https://example.test/slow")
+    assert time.monotonic() - started < 1.5  # dropped after about 0.3 s, not after the 5 s of trickle
+    assert paths.count("/slow") == 1  # and not asked for again in this run
+    assert c.fetch("https://example.test/next").content == b"ok"
+
+
+def test_a_slow_start_is_not_held_against_a_body():
+    def body():
+        yield b"x"
+        time.sleep(0.25)  # nothing for most of the first window
+        yield from _trickle([b"y" * 1000] * 50, 0.01)  # then 100 kB/s for 0.5 s
+
+    c = client(lambda request: httpx.Response(200, content=body()), min_interval=0, low_speed=1000, low_speed_time=0.3)
+    assert len(c.fetch("https://example.test/a").content) == 50_001
+
+
+def test_a_body_that_never_ends_is_dropped():
+    c = client(lambda request: httpx.Response(200, content=_trickle([b"x" * 1000] * 100, 0.01)),
+               min_interval=0, low_speed=10, low_speed_time=10, max_time=0.2)
+    started = time.monotonic()
+    with pytest.raises(Abandoned):
+        c.fetch("https://example.test/a")
+    assert time.monotonic() - started < 0.8
+
+
+def test_a_body_that_grows_too_large_is_dropped():
+    c = client(lambda request: httpx.Response(200, content=b"x" * 5000), min_interval=0, max_body=4096)
+    with pytest.raises(Abandoned):
+        c.fetch("https://example.test/a")
+
+
+def test_dropped_bodies_in_a_row_stop_asking_the_host():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_trickle([b"x"] * 100, 0.05))
+
+    c = client(handler, min_interval=0, low_speed=1000, low_speed_time=0.15, max_failures_in_row=2)
+    with pytest.raises(Abandoned):
+        c.fetch("https://example.test/a")
+    with pytest.raises(ServerTrouble):
+        c.fetch("https://example.test/b")
+
+
+class _Abnormal(http.server.BaseHTTPRequestHandler):
+    """A local server whose /trickle sends a byte every 50 ms and whose /silent sends nothing.
+
+    Their bodies have no Content-Length and end when the connection closes:
+    some security software on Windows holds back a body of known length on
+    the loopback until all of it has come.
+    """
+
+    disable_nagle_algorithm = True  # each byte goes out at once
+
+    def do_GET(self):
+        try:
+            if self.path == "/robots.txt":
+                self.send_error(404)
+                return
+            if self.path == "/ok":
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            for _ in range(200):
+                time.sleep(0.05)
+                if self.path == "/trickle":
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+        except OSError:
+            pass  # the client hung up
+
+    def log_message(self, *args):
+        pass
+
+
+@contextlib.contextmanager
+def _abnormal_server():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Abnormal)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_abnormal_connections_end_and_the_next_request_goes_on(monkeypatch):
+    monkeypatch.setattr(fetcher, "LATENCY_FACTOR", 0)  # no idle time after the slow requests
+    with _abnormal_server() as site:
+        c = PoliteClient("test-agent", min_interval=0, timeout=1.0, max_retries=0, low_speed=1000, low_speed_time=0.3)
+        started = time.monotonic()
+        with pytest.raises(Abandoned):
+            c.fetch(site + "/trickle")  # a byte every 50 ms: no read times out, but far too slow
+        assert time.monotonic() - started < 1.0
+        with pytest.raises(FetchError):
+            c.fetch(site + "/silent")  # nothing after the headers: the read times out
+        assert time.monotonic() - started < 3  # not the 10 s the server would take
+        assert c.fetch(site + "/ok").content == b"ok"
 
 
 def test_user_agent_names_who_runs_the_crawl(monkeypatch):

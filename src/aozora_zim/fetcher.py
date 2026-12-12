@@ -13,8 +13,14 @@ Rules it enforces:
 - redirects are followed one paced request at a time, at most five, and only
   to ``hosts`` when that is given; any other redirect is handed back as it is;
 - Retry-After is honoured; other failures back off exponentially;
+- no wait is endless: connecting, sending and every read give up after
+  ``timeout`` seconds, and a body that comes at less than ``low_speed`` bytes a
+  second over any ``low_speed_time`` seconds, takes more than ``max_time``
+  seconds in all, or grows past ``max_body`` bytes, is dropped at once
+  (Abandoned) and not asked for again in this run;
 - per host, a run stops after too many failures in a row (5xx, 429, network
-  errors), or after a few refusals (401, 403, 451) with no success between.
+  errors, dropped bodies), or after a few refusals (401, 403, 451) with no
+  success between.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ import logging
 import random
 import time
 import urllib.robotparser
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
@@ -38,10 +44,22 @@ log = logging.getLogger(__name__)
 REDIRECTS = (301, 302, 303, 307, 308)
 REFUSALS = (401, 403, 451)
 MAX_REDIRECTS = 5
+# A body is dropped when it comes slower than LOW_SPEED bytes a second over any
+# LOW_SPEED_TIME seconds (as curl --speed-limit 1024 --speed-time 30), when the
+# request takes more than MAX_TIME seconds in all, or when it grows past MAX_BODY
+# bytes. The largest file the crawl reads whole is about 3 MB.
+LOW_SPEED = 1024
+LOW_SPEED_TIME = 30.0
+MAX_TIME = 600.0
+MAX_BODY = 64 * 2**20
 
 
 class FetchError(RuntimeError):
     """One URL failed after all retries."""
+
+
+class Abandoned(FetchError):
+    """A body came too slowly for too long, or grew too large: dropped, and not retried in this run."""
 
 
 class ServerTrouble(RuntimeError):
@@ -104,7 +122,11 @@ class PoliteClient:
         self,
         user_agent: str,
         min_interval: float = 1.0,
-        timeout: float = 60.0,
+        timeout: float = 30.0,
+        low_speed: float = LOW_SPEED,
+        low_speed_time: float = LOW_SPEED_TIME,
+        max_time: float = MAX_TIME,
+        max_body: int = MAX_BODY,
         max_retries: int = 4,
         max_failures_in_row: int = 8,
         max_refusals_in_row: int = 3,
@@ -113,6 +135,10 @@ class PoliteClient:
     ) -> None:
         self.user_agent = user_agent
         self.min_interval = min_interval
+        self.low_speed = low_speed
+        self.low_speed_time = low_speed_time
+        self.max_time = max_time
+        self.max_body = max_body
         self.max_retries = max_retries
         self.max_failures_in_row = max_failures_in_row
         self.max_refusals_in_row = max_refusals_in_row
@@ -210,6 +236,28 @@ class PoliteClient:
         assert res is not None
         return res  # too many redirects: the caller gets the last one, with its Location
 
+    def _read(self, resp: httpx.Response, url: str, started: float) -> bytes:
+        """The body of a streamed response, or Abandoned when it comes too slowly or grows too large."""
+        parts: list[bytes] = []
+        got = 0
+        marks = deque([(time.monotonic(), 0)])  # (when, bytes so far); the first is the newest one old enough
+        for part in resp.iter_bytes():
+            got += len(part)
+            if got > self.max_body:
+                raise Abandoned(f"{url}: more than {self.max_body} bytes")
+            parts.append(part)
+            now = time.monotonic()
+            if now - started > self.max_time:
+                raise Abandoned(f"{url}: still coming after {now - started:.0f} s, {got} bytes so far")
+            marks.append((now, got))
+            while len(marks) > 1 and now - marks[1][0] >= self.low_speed_time:
+                marks.popleft()
+            since, then = marks[0]
+            if now - since >= self.low_speed_time and got - then < self.low_speed * (now - since):
+                raise Abandoned(f"{url}: {got - then} bytes in the last {now - since:.0f} s, "
+                                f"less than {self.low_speed:.0f} bytes a second")
+        return b"".join(parts)
+
     def _request(self, url: str, headers: dict[str, str], head: bool) -> Fetched:
         """One URL, without following redirects; retried while the server is in trouble."""
         host = _host(url)
@@ -218,10 +266,13 @@ class PoliteClient:
             self._wait_turn()
             started = time.monotonic()
             resp: httpx.Response | None = None
+            content = b""
             error: Exception | None = None
             try:
-                resp = self._client.request("HEAD" if head else "GET", url, headers=headers)
-            except httpx.HTTPError as exc:
+                with self._client.stream("HEAD" if head else "GET", url, headers=headers) as streamed:
+                    content = self._read(streamed, url, started)  # an early end closes the connection
+                    resp = streamed
+            except (httpx.HTTPError, Abandoned) as exc:
                 error = exc
             ended = time.monotonic()
             elapsed = ended - started
@@ -240,12 +291,12 @@ class PoliteClient:
                                             f"last HTTP {resp.status_code} on {url}")
                 elif resp.status_code < 400:
                     self._refusals[host] = 0
-                self.bytes += len(resp.content)
+                self.bytes += len(content)
                 length = resp.headers.get("content-length")
                 return Fetched(
                     url=str(resp.url),
                     status=resp.status_code,
-                    content=resp.content,
+                    content=content,
                     etag=resp.headers.get("etag"),
                     last_modified=resp.headers.get("last-modified"),
                     content_type=resp.headers.get("content-type"),
@@ -260,6 +311,9 @@ class PoliteClient:
             reason = repr(error) if error else f"HTTP {resp.status_code}"  # type: ignore[union-attr]
             if self._failures[host] >= self.max_failures_in_row:
                 raise ServerTrouble(host, f"{self._failures[host]} failures in a row on {host}, last {reason} on {url}")
+            if isinstance(error, Abandoned):
+                log.warning("dropped %s", error)
+                raise error
             if attempt >= self.max_retries:
                 raise FetchError(f"{url}: {reason}")
             wait = _retry_after(resp)
