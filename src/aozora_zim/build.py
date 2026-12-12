@@ -193,7 +193,8 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     counts: Counter[str] = Counter()
     included: dict[int, Work] = {}
     external: dict[int, Work] = {}
-    licenses: dict[int, str] = {}  # copyrighted works whose colophon grants a free license
+    licenses: dict[int, tuple[str, str]] = {}  # copyrighted works whose colophon grants a free license
+    restricted: dict[int, str] = {}  # other copyrighted works, in a private build: their license label, if any
     jobs: list[tuple[int, str, str, str]] = []
     ids = sorted(catalog.works)
     if opts.only_persons:
@@ -202,13 +203,16 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         w = catalog.works[wid]
         main = w.main_file()
         path = mirror.path_for(main[1].url) if main else None
-        if w.copyrighted and not opts.include_copyrighted:
+        if w.copyrighted:
             # a snapshot may have left the file out (snapshot.py): then it is not freely licensed
             found = work_license(main[0], path.read_bytes()) if main and path and path.is_file() else None
-            if found is None or found[0] not in FREE_LICENSES:
+            if found is not None and found[0] in FREE_LICENSES:
+                licenses[wid] = found
+            elif opts.include_copyrighted:
+                restricted[wid] = found[1] if found else ""
+            else:
                 counts["copyrighted_excluded"] += 1
                 continue
-            licenses[wid] = found[1]
         if main is None or path is None:
             if opts.include_external and w.external_url():
                 external[wid] = w
@@ -229,6 +233,8 @@ def build(opts: BuildOptions) -> dict[str, Any]:
             counts["copyrighted_free_license"] += 1
         elif w.copyrighted:
             counts["copyrighted_included"] += 1
+    licenses = {wid: v for wid, v in licenses.items() if wid in included}
+    restricted = {wid: v for wid, v in restricted.items() if wid in included}
     person_ids = {c.person_id for w in (*included.values(), *external.values()) for c in w.credits}
     persons = {pid: catalog.persons[pid] for pid in person_ids if pid in catalog.persons}
     person_extras, card_extras = _extras(mirror, catalog, set(persons), set(included) | set(external))
@@ -240,7 +246,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         "snapshot": f"{catalog.snapshot_date()} 公開分まで",
     }
     site = pages.Site(catalog, included, external, persons, person_extras, card_extras, build_date, about,
-                      licenses=licenses)
+                      licenses=licenses, restricted=restricted)
 
     month = build_date[:7]
     if opts.name is None:
@@ -282,7 +288,7 @@ def build(opts: BuildOptions) -> dict[str, Any]:
         "counts": {**counts, "included": len(included) - len(failures), "failed": len(failures),
                    "external": len(external), "persons": len(persons),
                    "person_pages_with_bio": len(person_extras), "card_pages": len(card_extras)},
-        "licenses": dict(Counter(licenses.values())),
+        "licenses": dict(Counter(label for _, label in licenses.values())),
         "conversion": dict(stats),
         "failures": failures,
         "colophon_date_mismatch": colophon_mismatch,
@@ -398,13 +404,14 @@ def _manifest(mirror: Mirror, jobs: list[tuple[int, str, str, str]]) -> dict[str
     return {"works": len(jobs), "files_sha256": h.hexdigest(), "old_csv_sha256": csv_hash}
 
 
-def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[int, str]) -> None:
+def _metadata(c: Creator, opts: BuildOptions, date: str, n: int, licenses: dict[int, tuple[str, str]]) -> None:
     flavour_note = "著作権の存続する作品を含む私的使用向け版。" if opts.include_copyrighted else ""
     if licenses:
         flavour_note += "著作権が存続していても、CC BY などの自由な利用許諾で公開された作品は収録している。"
     works_license = "Public Domain"
     if licenses:
-        works_license += ", or " + ", ".join(sorted(set(licenses.values()))) + " as stated in each work's colophon"
+        labels = sorted({label for _, label in licenses.values()})
+        works_license += ", or " + ", ".join(labels) + " as stated in each work's colophon"
     meta = {
         "Name": opts.name,
         "Title": opts.title,

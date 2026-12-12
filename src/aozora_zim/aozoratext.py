@@ -16,7 +16,7 @@ from html import escape, unescape
 
 from . import gaiji
 from .catalog import cc_license, colophon_dates
-from .convert import Converted, decode, squeeze
+from .convert import COLOPHON_ID, Converted, decode, squeeze
 
 _KANJI = r"[㐀-䶿一-鿿豈-﫿\U00020000-\U0003FFFF々〆〇ヶ仝〻]"
 _RUBY_BAR = re.compile(r"｜([^｜《》]+)《([^《》]+)》")
@@ -181,11 +181,11 @@ def convert_text_zip(data: bytes) -> Converted:
     if head:
         head_html += f'<h1 class="title">{_line(head[0], stats)}</h1>'
         for extra in head[1:]:
-            head_html += f'<h2 class="author">{_line(extra, stats)}</h2>'
+            head_html += f'<p class="author">{_line(extra, stats)}</p>'
     head_html += "</div>"
     body_html = '<div class="main_text">' + _body_html(body, stats) + "</div>"
     colophon_html = (
-        '<div class="bibliographical_information"><hr />'
+        f'<div class="bibliographical_information" id="{COLOPHON_ID}"><hr />'
         + "".join(_line(ln, stats) + "<br />\n" for ln in colophon)
         + "</div>"
     )

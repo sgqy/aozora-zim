@@ -5,8 +5,10 @@
 
    Without scripts every page reads horizontally with the static rules below.
    reader.js adds classes to <html> that switch on the rest: az-tate (vertical
-   writing) and az-gothic (gothic typeface), plus the --font-scale property;
-   on a reading page also az-reading. */
+   writing), az-gothic (gothic typeface) and az-noruby (ruby hidden), plus
+   the --font-scale property; on a reading page also az-reading. On every
+   page it may add the palette the reader chose: az-light, az-sepia or
+   az-dark. */
 
 /* The pages are always set as Japanese, whatever language the reader app or
    the system uses (lang="ja" is on <html> and <body>). Each stack lists the
@@ -24,31 +26,83 @@
 @font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Medium"), local("YuGothic-Medium"); font-weight: normal; }
 @font-face { font-family: "AZ Yu Gothic"; src: local("Yu Gothic Bold"), local("YuGothic-Bold"); font-weight: bold; }
 
+/* Palettes. The light one is the default. Without a choice in the toolbar
+   the page follows the reader app or the system (prefers-color-scheme), so
+   the dark palette is written twice; tests/test_pages.py checks that the
+   two copies agree.
+
+   A work that is not free to use as one likes is shown in the colour of its
+   terms (docs/reading.md): blue for CC BY and CC BY-SA, which ask for the
+   author's name, and orange for the copyrighted works of a private build.
+   The tint lies over the page and the panels, the header gets a line in the
+   same colour, and the text under the title says the same in words. Both
+   colours come from the Okabe-Ito palette, which stays apart for readers
+   with any kind of colour blindness. Every text colour has a contrast of
+   at least 4.5:1 on every background it can sit on. */
 :root {
   color-scheme: light dark;
-  --fg: #222;
-  --bg: #fbfbf8;
-  --muted: #666;
-  --accent: #1d5fa8;
-  --line: #ddd;
-  --panel: #f1f4f8;
+  --fg: #222; --bg: #fbfbf8; --muted: #5f5f5f; --accent: #1d5fa8; --line: #d6d6d6; --panel: #f0f3f7;
+  --warn: #9a5200; --warn-line: #d9b27a;
+  --by-tint: rgba(0, 114, 178, .11); --by-line: #0072b2; --by-text: #005a8c;
+  --pv-tint: rgba(213, 94, 0, .11); --pv-line: #c35600; --pv-text: #9a4400;
+  --tint: transparent;
   --serif: "Hiragino Mincho ProN", "YuMincho", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP",
     "Source Han Serif JP", "IPAexMincho", "MS PMincho", serif;
   --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "YuGothic", "AZ Yu Gothic", "Yu Gothic Medium", "Yu Gothic", "Meiryo",
     "Noto Sans JP", "Noto Sans CJK JP", "Source Han Sans JP", "IPAexGothic", "MS PGothic", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --fg: #ddd; --bg: #1b1c1e; --muted: #999; --accent: #8cb8ec; --line: #3a3b3e; --panel: #26282b; }
+html.az-light { color-scheme: light; }
+html.az-sepia {
+  color-scheme: light;
+  --fg: #3a2e1f; --bg: #f5edd8; --muted: #64543f; --accent: #245a8a; --line: #d5c8aa; --panel: #ece2c8;
+  --warn: #8a4600; --warn-line: #c9a46a;
+  --by-tint: rgba(0, 114, 178, .11); --by-line: #0072b2; --by-text: #00527f;
+  --pv-tint: rgba(213, 94, 0, .14); --pv-line: #c35600; --pv-text: #8a3d00;
 }
-html { background: var(--bg); color: var(--fg); }
-body { margin: 0; font-family: var(--sans); line-height: 1.7; }
+@media (prefers-color-scheme: dark) {
+  html:not(.az-light):not(.az-sepia) {
+    --fg: #ddd; --bg: #1b1c1e; --muted: #a6a6a6; --accent: #8cb8ec; --line: #3d3f43; --panel: #26282c;
+    --warn: #eaa45c; --warn-line: #7a5a2a;
+    --by-tint: rgba(86, 180, 233, .13); --by-line: #56b4e9; --by-text: #93d0f5;
+    --pv-tint: rgba(230, 159, 0, .13); --pv-line: #e69f00; --pv-text: #f2bb55;
+  }
+}
+html.az-dark {
+  color-scheme: dark;
+  --fg: #ddd; --bg: #1b1c1e; --muted: #a6a6a6; --accent: #8cb8ec; --line: #3d3f43; --panel: #26282c;
+  --warn: #eaa45c; --warn-line: #7a5a2a;
+  --by-tint: rgba(86, 180, 233, .13); --by-line: #56b4e9; --by-text: #93d0f5;
+  --pv-tint: rgba(230, 159, 0, .13); --pv-line: #e69f00; --pv-text: #f2bb55;
+}
+body.lic-by { --tint: var(--by-tint); --lic-line: var(--by-line); --lic-text: var(--by-text); }
+body.lic-private { --tint: var(--pv-tint); --lic-line: var(--pv-line); --lic-text: var(--pv-text); }
+/* "Increase contrast" in macOS and iOS: grey text and lines take the text colour. */
+@media (prefers-contrast: more) {
+  :root { --muted: var(--fg) !important; --line: var(--fg) !important; }
+}
+
+/* The background is set on <body>, which the browser extends to the whole
+   window, so the tint of a work fills the window too. */
+html { color: var(--fg); }
+body { margin: 0; font-family: var(--sans); line-height: 1.7; background: linear-gradient(var(--tint), var(--tint)) var(--bg); }
 a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Links that leave the ZIM need a network. The arrow is drawn upright in
+   vertical writing too; screen readers say 外部サイト instead. */
+a[rel~="external"]::after { content: "\2197"; content: "\2197" / "外部サイト"; font-size: .75em; margin-inline-start: .1em; text-orientation: upright; }
 main, article.book { max-width: 46em; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 
 /* header / footer */
 header.site { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .5rem 1.25rem;
-  border-bottom: 1px solid var(--line); font-size: .9rem; background: var(--panel); }
+  border-bottom: 1px solid var(--line); font-size: .9rem; background: linear-gradient(var(--tint), var(--tint)) var(--panel); }
+body.lic-by header.site, body.lic-private header.site { border-bottom: .3rem solid var(--lic-line); }
 header.site .crumbs { flex: 1 1 auto; }
+header.site .rights-badge { font-size: .85em; color: var(--lic-text); border: 1px solid var(--lic-line); border-radius: .25em;
+  padding: 0 .35em; margin-inline-start: .5em; white-space: nowrap; }
+/* the link to the main content shows only when it has the keyboard focus */
+a.skip { position: absolute; top: -100em; left: .5rem; z-index: 20; padding: .3rem .7rem; border: 2px solid var(--accent);
+  border-radius: .3rem; background: var(--bg); }
+a.skip:focus { top: .4rem; }
 header.site .home { font-weight: bold; text-decoration: none; }
 header.site .sep { color: var(--muted); margin: 0 .2em; }
 header.site nav.global a { margin-inline-start: .9em; text-decoration: none; }
@@ -69,7 +123,9 @@ ol.works li, ul.people li { margin: .2em 0; }
 .sub { margin-inline-start: .4em; }
 .by::before { content: "— "; }
 .tag { font-size: .72em; color: var(--muted); border: 1px solid var(--line); border-radius: .25em; padding: 0 .3em; margin-inline-start: .4em; white-space: nowrap; }
-.tag.ext { color: #a35a00; border-color: #e3c08f; }
+.tag.ext { color: var(--warn); border-color: var(--warn-line); }
+.tag.lic-by { color: var(--by-text); border-color: var(--by-line); }
+.tag.lic-private { color: var(--pv-text); border-color: var(--pv-line); }
 table.facts, table.card { border-collapse: collapse; margin: .5rem 0 1rem; }
 table.facts th, table.card th { text-align: start; vertical-align: top; color: var(--muted); font-weight: normal; padding: .2rem 1rem .2rem 0; white-space: nowrap; }
 table.facts td, table.card td { padding: .2rem 0; }
@@ -77,7 +133,8 @@ table.facts td, table.card td { padding: .2rem 0; }
 main.about table.facts th { white-space: normal; } /* long labels: they wrap on a phone */
 dl.platforms dt { font-weight: bold; margin-top: .6em; }
 dl.platforms dd { margin: .1em 0 0; margin-inline-start: 1.2em; }
-details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0; background: var(--panel); }
+details.card, nav.toc { font-family: var(--sans); font-size: .9rem; border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .8rem; margin: .6rem 0;
+  background: linear-gradient(var(--tint), var(--tint)) var(--panel); }
 details.card summary, nav.toc summary { cursor: pointer; color: var(--accent); }
 pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
 /* Touch screens: the summaries and the entries of the table of contents get
@@ -93,8 +150,13 @@ pre.license { white-space: pre-wrap; font-size: .8rem; line-height: 1.5; }
 body.reading article.book { font-family: var(--serif); font-size: calc(1.08rem * var(--font-scale, 1)); line-height: 1.95; line-break: strict; }
 article.book .metadata { margin: 1.2rem 0 1rem; }
 article.book h1.title { font-size: 1.57em; margin: 0 0 .3rem; line-height: 1.4; }
-article.book h2.author, article.book h2.translator, article.book h2.editor, article.book h2.henyaku,
-article.book h2.original_title, article.book h2.subtitle, article.book h2.original_subtitle { font-size: 1.02em; font-weight: normal; margin: .2rem 0; }
+/* author, translator, subtitle...: no headings (see convert.py) */
+article.book .metadata p { font-size: 1.02em; margin: .2rem 0; }
+/* the terms of a work that is not free to use (pages.rights_note) */
+p.rights { font-family: var(--sans); font-size: .85em; line-height: 1.65; margin: .8rem 0 1rem; padding: .45rem .8rem;
+  border: 1px solid var(--lic-line); border-inline-start: .35rem solid var(--lic-line); border-radius: .3rem;
+  background: linear-gradient(var(--tint), var(--tint)) var(--panel); }
+p.rights strong { color: var(--lic-text); margin-inline-end: .3em; }
 article.book details.card, article.book nav.toc { font-size: .83em; }
 nav.toc ol { margin: .4rem 0; padding-inline-start: 1.2em; }
 nav.toc li.lv2 { margin-inline-start: 1.2em; }
@@ -103,13 +165,14 @@ nav.toc li.lv3 { margin-inline-start: 2.4em; font-size: .95em; }
 .bibliographical_information, .notation_notes, aside.conversion { font-family: var(--sans); font-size: .79em; color: var(--muted); }
 aside.conversion { margin-top: 1.5rem; border-top: 1px dashed var(--line); padding-top: .5rem; }
 aside.conversion h2 { font-size: 1.06em; margin: .2rem 0; }
-.notice { padding: .8rem 1rem; border: 1px solid #e3c08f; border-radius: .4rem; background: rgba(227, 192, 143, .15); }
+.notice { padding: .8rem 1rem; border: 1px solid var(--warn-line); border-inline-start: .35rem solid var(--warn-line); border-radius: .4rem; background: var(--panel); }
 
 /* Aozora notation (注記) */
 ruby rt { font-size: .5em; }
 .notes { font-size: .75em; color: var(--muted); }
 .gaiji, .gaiji-missing { font-style: normal; }
-.gaiji-missing { color: #a35a00; }
+.gaiji-missing { color: var(--warn); }
+html.az-noruby rt, html.az-noruby rp { display: none; }
 .omitted-image { font-family: var(--sans); font-size: .8em; color: var(--muted); border: 1px dashed var(--line); padding: 0 .3em; }
 .o-midashi, .dogyo-o-midashi, .mado-o-midashi { font-size: 1.35em; }
 .naka-midashi, .dogyo-naka-midashi, .mado-naka-midashi { font-size: 1.15em; }
@@ -160,14 +223,23 @@ ruby rt { font-size: .5em; }
    Everything below exists only after reader.js has run.
    ---------------------------------------------------------------------- */
 
-/* the toolbar in the header of a reading page */
-.az-tools { display: flex; margin-left: auto; }
-.az-tools button { font: inherit; font-size: .85rem; line-height: 1.4; margin: 0 0 0 .3rem; padding: .15rem .55rem;
+/* The toolbar in the header: on a reading page the reading settings and
+   the palette, elsewhere the palette only. It wraps on a narrow screen. */
+.az-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; }
+.az-tools button, .az-tools select { font: inherit; font-size: .85rem; line-height: 1.4; margin: .1rem 0 .1rem .3rem; padding: .15rem .55rem;
   border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); cursor: pointer; }
+.az-tools select { padding: .15rem .3rem; }
+.az-tools label { display: inline-flex; align-items: center; margin-left: .6rem; font-size: .85rem; color: var(--muted); }
+.az-tools [hidden] { display: none; }
 .az-tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .az-tools button:disabled { opacity: .4; cursor: default; }
 @media (pointer: coarse) {
-  .az-tools button { min-height: 2.25rem; padding: .3rem .75rem; }
+  .az-tools button, .az-tools select { min-height: 2.25rem; padding: .3rem .75rem; }
+}
+/* Windows contrast themes paint every button alike: the pressed ones take
+   the colours of a selection. */
+@media (forced-colors: active) {
+  .az-tools button[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
 }
 
 /* gaiji: the note that names the original character opens on click, tap or hover */
@@ -179,8 +251,17 @@ ruby rt { font-size: .5em; }
 /* gothic typeface for the work text */
 html.az-gothic body.reading article.book { font-family: var(--sans); }
 
+/* Print: black on white whatever the palette, and no controls. reader.js
+   opens the table of contents and the card while printing. */
 @media print {
-  .az-tools, .az-note { display: none; }
+  .az-tools, .az-note, a.skip, header.site nav.global { display: none; }
+  :root {
+    color-scheme: light !important;
+    --fg: #000 !important; --bg: #fff !important; --muted: #333 !important; --accent: #000 !important;
+    --line: #999 !important; --panel: #fff !important; --warn: #000 !important; --warn-line: #999 !important;
+    --by-tint: transparent !important; --by-line: #0072b2 !important; --by-text: #005a8c !important;
+    --pv-tint: transparent !important; --pv-line: #c35600 !important; --pv-text: #9a4400 !important;
+  }
 }
 
 /* Vertical writing (縦書き), on screen only: a printout stays horizontal.
@@ -209,10 +290,8 @@ html.az-gothic body.reading article.book { font-family: var(--sans); }
      right side and ends at its left side, and a line starts at the top. */
   html.az-tate body.reading article.book .metadata { margin: 0 0 0 1rem; }
   html.az-tate body.reading article.book h1.title { margin: 0 0 0 .3rem; }
-  html.az-tate body.reading article.book h2.author, html.az-tate body.reading article.book h2.translator,
-  html.az-tate body.reading article.book h2.editor, html.az-tate body.reading article.book h2.henyaku,
-  html.az-tate body.reading article.book h2.original_title, html.az-tate body.reading article.book h2.subtitle,
-  html.az-tate body.reading article.book h2.original_subtitle { margin: 0 .2rem; }
+  html.az-tate body.reading article.book .metadata p { margin: 0 .2rem; }
+  html.az-tate body.reading p.rights { margin: 0 .6rem 0 1rem; }
   html.az-tate body.reading article.book details.card,
   html.az-tate body.reading article.book nav.toc { margin: 0 .6rem; padding: .8rem .3rem; }
   html.az-tate body.reading nav.toc ol { margin: 0 .4rem; padding: 0; list-style: none; }

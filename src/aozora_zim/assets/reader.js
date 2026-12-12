@@ -1,10 +1,13 @@
 // aozora-zim reader. Everything here is an addition: without scripts every
 // page is complete and reads horizontally. With scripts, a reading page gets
-//   - a toolbar: vertical writing, gothic typeface, text size;
+//   - a toolbar: vertical writing, gothic typeface, ruby on or off, text size;
 //   - vertical writing that fills the window and scrolls sideways, smoothly,
 //     with the wheel, arrow keys, PageUp/PageDown, Space, Home and End;
 //   - notes on gaiji characters that open on click, tap or hover.
-// Preferences are kept in localStorage when the reader app allows it.
+// Every page gets a choice of palette (配色), which gives way while the
+// reader app recolours the page itself, and prints with its closed
+// <details> open. Preferences are kept in localStorage when the reader app
+// allows it.
 //
 // The file is loaded in <head> without defer, so the classes on <html> are
 // set before anything is drawn and a vertical page never flashes horizontal.
@@ -16,11 +19,16 @@
   var KEY = "aozora-zim-reader";
   var MIN_SCALE = 0.7;
   var MAX_SCALE = 2;
+  // the palettes of style.css, in the order of the menu; "auto" follows the app or the system
+  var THEMES = [["auto", "自動"], ["light", "白"], ["sepia", "セピア"], ["dark", "黒"]];
   var root = document.documentElement;
   var prefs = readPrefs();
+  var appTheme = null; // the palette the reader app needs while it recolours the page
+  var themeMenu = null;
 
   root.classList.add("az-js");
   applyPrefs();
+  watchAppTheme();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);
   } else {
@@ -47,19 +55,134 @@
     return s >= MIN_SCALE && s <= MAX_SCALE ? Math.round(s * 10) / 10 : 1;
   }
 
-  // The classes take effect only on reading pages (see style.css).
+  function chosenTheme() {
+    for (var i = 1; i < THEMES.length; i++) {
+      if (THEMES[i][0] === prefs.theme) { return prefs.theme; }
+    }
+    return "auto";
+  }
+
+  // The reading settings take effect only on reading pages, the palette on
+  // every page (see style.css).
   function applyPrefs() {
+    var theme = appTheme || chosenTheme();
     root.classList.toggle("az-tate", !!prefs.vertical);
     root.classList.toggle("az-gothic", !!prefs.gothic);
+    root.classList.toggle("az-noruby", prefs.ruby === false);
+    root.classList.toggle("az-light", theme === "light");
+    root.classList.toggle("az-sepia", theme === "sepia");
+    root.classList.toggle("az-dark", theme === "dark");
     root.style.setProperty("--font-scale", String(scale()));
+  }
+
+  // ---- palettes of the reader apps ---------------------------------------
+  // Kiwix JS shows its dark theme by inverting the whole page: class _invert
+  // on the frame, and the stylesheet #kiwixJSTheme in the page. The Kiwix JS
+  // PWA adds style-dark-invert.css, which inverts as well, or style-dark.css,
+  // which forces light text. An inversion would turn our dark palette back
+  // into a light one, so while it is on the page keeps the light palette;
+  // under style-dark.css it takes the dark one. The menu is hidden meanwhile.
+  function findAppTheme() {
+    var frame = null;
+    try {
+      frame = window.frameElement;
+    } catch (e) { /* a frame of another origin */ }
+    if (frame && /(^|\s)_(mw)?invert(\s|$)/i.test(frame.className || "")) { return "light"; }
+    var links = document.getElementsByTagName("link");
+    for (var i = 0; i < links.length; i++) {
+      var href = links[i].getAttribute("href") || "";
+      if (links[i].id === "kiwixJSTheme" ? /invert/i.test(href) : /style-dark-invert\.css/.test(href)) { return "light"; }
+      if (/style-dark\.css/.test(href)) { return "dark"; }
+    }
+    return null;
+  }
+
+  function checkAppTheme() {
+    var found = findAppTheme();
+    if (found === appTheme) { return; }
+    appTheme = found;
+    applyPrefs();
+    if (themeMenu) { themeMenu.hidden = !!appTheme; }
+  }
+
+  // The apps add these marks while the page loads, or later when the
+  // reader switches their theme.
+  function watchAppTheme() {
+    checkAppTheme();
+    window.addEventListener("load", checkAppTheme);
+    if (!window.MutationObserver) { return; }
+    var watcher = new MutationObserver(checkAppTheme);
+    if (document.head) { watcher.observe(document.head, { childList: true }); }
+    try {
+      if (window.frameElement) { watcher.observe(window.frameElement, { attributes: true, attributeFilter: ["class"] }); }
+    } catch (e) { /* a frame of another origin */ }
+  }
+
+  // ---- every page ----------------------------------------------------------
+  // The toolbar. Kiwix for Android leaves the elements of class navbox out
+  // when it reads a page aloud, so the reader does not hear the buttons.
+  function toolBox() {
+    var box = document.createElement("div");
+    box.className = "az-tools navbox";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "表示の設定");
+    return box;
+  }
+
+  // A palette changes no sizes, so the reading position stays as it is.
+  function addThemeMenu(box) {
+    var label = document.createElement("label");
+    var select = document.createElement("select");
+    label.appendChild(document.createTextNode("配色"));
+    for (var i = 0; i < THEMES.length; i++) {
+      var option = document.createElement("option");
+      option.value = THEMES[i][0];
+      option.textContent = THEMES[i][1];
+      select.appendChild(option);
+    }
+    select.value = chosenTheme();
+    select.addEventListener("change", function () {
+      prefs.theme = select.value;
+      applyPrefs();
+      savePrefs();
+    });
+    label.appendChild(select);
+    label.hidden = !!appTheme;
+    box.appendChild(label);
+    themeMenu = label;
+  }
+
+  // A printout shows the table of contents and the card as well, which are
+  // closed on screen.
+  function initPrint() {
+    var opened = [];
+    window.addEventListener("beforeprint", function () {
+      var closed = document.querySelectorAll("details:not([open])");
+      for (var i = 0; i < closed.length; i++) {
+        closed[i].open = true;
+        opened.push(closed[i]);
+      }
+    });
+    window.addEventListener("afterprint", function () {
+      for (var i = 0; i < opened.length; i++) { opened[i].open = false; }
+      opened = [];
+    });
   }
 
   function start() {
     var body = document.body;
     var book = document.querySelector("article.book");
-    if (!body || !body.classList.contains("reading") || !book) { return; }
-    root.classList.add("az-reading");
     var header = document.querySelector("header.site");
+    initPrint();
+    if (!body || !body.classList.contains("reading") || !book) {
+      if (header) {
+        var box = toolBox();
+        addThemeMenu(box);
+        header.appendChild(box);
+      }
+      return;
+    }
+    root.classList.add("az-reading");
     var footer = document.querySelector("footer.site");
     var meta = book.querySelector(".metadata");
     var text = book.querySelector(".main_text") || book;
@@ -71,6 +194,7 @@
     var scrollFrame = 0;
     var resizeFrame = 0;
     var handlersOn = false;
+    var rubyMarked = false;
 
     function vertical() { return root.classList.contains("az-tate"); }
     function px(value) { return parseFloat(value) || 0; }
@@ -137,7 +261,7 @@
     // instant.
     function smoothAllowed() {
       return !!window.requestAnimationFrame &&
-        !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce), (update: slow)").matches);
     }
 
     function stopGlide() {
@@ -231,7 +355,10 @@
         pos = caretAt(box.left + 4, 4);
       }
       if (!pos || !book.contains(pos.node) || (meta && meta.contains(pos.node))) { return null; }
-      return pos;
+      // In ruby text, which the next change may hide, take the start of the ruby.
+      var el = pos.node.nodeType === 1 ? pos.node : pos.node.parentNode;
+      var rt = el && el.closest ? el.closest("rt, rp") : null;
+      return rt && rt.parentNode ? { node: rt.parentNode, offset: 0 } : pos;
     }
 
     // The box of the first visible character after a position. A caret at
@@ -310,6 +437,7 @@
       update();
       applyPrefs();
       savePrefs();
+      markRuby();
       placeFooter();
       setVerticalHandlers();
       keepPosition(pos);
@@ -317,12 +445,14 @@
     }
 
     // ---- toolbar ---------------------------------------------------------
+    // A switch is named by its text, and aria-pressed says whether it is on.
+    // The size buttons are named in words: "Ａ－" says little when read out.
     function addButton(box, name, label, title, onClick) {
       var b = document.createElement("button");
       b.type = "button";
       b.textContent = label;
       b.title = title;
-      b.setAttribute("aria-label", title);
+      if (name === "smaller" || name === "larger") { b.setAttribute("aria-label", title); }
       b.addEventListener("click", function () { change(onClick); });
       box.appendChild(b);
       buttons[name] = b;
@@ -332,22 +462,36 @@
       if (!buttons.vertical) { return; }
       buttons.vertical.setAttribute("aria-pressed", prefs.vertical ? "true" : "false");
       buttons.gothic.setAttribute("aria-pressed", prefs.gothic ? "true" : "false");
+      if (buttons.ruby) { buttons.ruby.setAttribute("aria-pressed", prefs.ruby === false ? "false" : "true"); }
       buttons.smaller.disabled = scale() <= MIN_SCALE;
       buttons.larger.disabled = scale() >= MAX_SCALE;
     }
 
     function buildTools() {
       if (!header) { return; }
-      var box = document.createElement("div");
-      box.className = "az-tools";
-      box.setAttribute("role", "group");
-      box.setAttribute("aria-label", "表示の設定");
+      var box = toolBox();
       addButton(box, "vertical", "縦書き", "縦書きと横書きを切り替え", function () { prefs.vertical = !prefs.vertical; });
       addButton(box, "gothic", "ゴシック", "明朝体とゴシック体を切り替え", function () { prefs.gothic = !prefs.gothic; });
+      if (book.querySelector("rt")) {
+        addButton(box, "ruby", "振り仮名", "振り仮名の表示を切り替え", function () { prefs.ruby = prefs.ruby === false; });
+      }
       addButton(box, "smaller", "Ａ－", "文字を小さく", function () { prefs.scale = Math.max(MIN_SCALE, Math.round(scale() * 10 - 1) / 10); });
       addButton(box, "larger", "Ａ＋", "文字を大きく", function () { prefs.scale = Math.min(MAX_SCALE, Math.round(scale() * 10 + 1) / 10); });
+      addThemeMenu(box);
       header.appendChild(box);
       refreshButtons();
+    }
+
+    // Hidden ruby is display: none, which screen readers and the read-aloud
+    // of Kiwix Desktop leave out. Kiwix for Android reads aloud the text of
+    // a copy of the page, hidden or not, but without the elements of class
+    // navbox: so hidden ruby gets that class too.
+    function markRuby() {
+      var hide = root.classList.contains("az-noruby");
+      if (hide === rubyMarked) { return; }
+      rubyMarked = hide;
+      var list = book.querySelectorAll("rt, rp");
+      for (var i = 0; i < list.length; i++) { list[i].classList.toggle("navbox", hide); }
     }
 
     // ---- vertical writing ------------------------------------------------
@@ -499,6 +643,7 @@
     function hideNote() {
       if (!note || note.hidden) { return; }
       note.hidden = true;
+      note.textContent = ""; // a read-aloud copy of the page would read it
       notePinned = false;
       if (noteFor) { noteFor.removeAttribute("aria-describedby"); }
       noteFor = null;
@@ -534,6 +679,7 @@
 
     // ---- start -----------------------------------------------------------
     buildTools();
+    markRuby();
     initLinks();
     initNotes();
     placeFooter();

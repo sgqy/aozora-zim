@@ -1,6 +1,6 @@
 # 文件取舍与转换
 
-本文说明 ZIM 里收什么、不收什么，以及每个作品文件经过了哪些转换。代码在 `src/aozora_zim/convert.py`、`aozoratext.py` 和 `build.py`。
+本文说明 ZIM 里收什么、不收什么，以及每个作品文件经过了哪些转换。代码在 `src/aozora_zim/convert.py`、`aozoratext.py` 和 `build.py`。页面的版面、配色和无障碍设计见 [reading.md](reading.md)。
 
 ## 每部作品只收一份正文
 
@@ -18,15 +18,21 @@ zip、`.ebk`、PDF 和插图图片都不进 ZIM。第 2 种情况用 HTTP Range 
 
 构建时逐个检查这些作品的文件末尾：
 
-- 写明 CC BY、CC BY-SA 或 CC0 的，默认收录。这几种许可允许任何人复制、再分发和商用，只要求署名。ZIM 会被别人镜像，所以只收这几种。
+- 写明 CC BY、CC BY-SA 或 CC0 的，默认收录。这几种许可都允许任何人复制、再分发和商用。CC BY 和 CC BY-SA 要求署名，CC BY-SA 还要求改作按同样的许可发布。ZIM 会被别人镜像，所以只收这几种。
 - 写明 NC（非营利）、ND（禁止改作）的，以及没写许可的，不收。
-- 收录的作品，图书卡片的“著作権”一栏和页末的“この版について”都写出许可名称。文件末尾原有的许可说明原样保留。
+- 收录的作品，标题下面、图书卡片的“著作権”一栏和页末的“この版について”都写出许可名称。CC BY 和 CC BY-SA 的作品还按许可着色，见 [reading.md](reading.md) 的“按许可着色”一节。文件末尾原有的许可说明原样保留。
 
-识别规则在 `catalog.cc_license()`：先找 `creativecommons.org/licenses/…` 链接，找不到再找“クリエイティブ・コモンズ 表示…”这样的日文名称。全库有多少部带 CC 许可，要等全量抓取后才知道。
+识别规则在 `catalog.cc_license()`：
+
+- 先找 `creativecommons.org/licenses/…` 链接。许可名称取链接里的类型、版本和适用地区，例如 `…/by/2.1/jp/` 是 CC BY 2.1 JP。地区必须单独占一段路径，所以 `…/by/4.0/deed.ja` 是 CC BY 4.0，`deed.ja` 和 `legalcode` 不算地区。
+- 找不到链接，再找“クリエイティブ・コモンズ 表示…”这样的日文名称，版本号和“日本”也一并读出。例如“表示-非営利-継承 4.0 国際”是 CC BY-NC-SA 4.0。
+- CC0 只认 `creativecommons.org/publicdomain/zero/1.0` 链接。只写了“CC0”字样的，现在识别不出。
+
+全库有多少部带 CC 许可、许可是怎么写的，要等全量抓取后才知道。
 
 著作权已消灭的 17,352 部可以自由复制和再分发。
 
-自己看的版本可以加 `--include-copyrighted`，收入全部 488 部。这时 `Flavour` 变成 `nopic-private`，这个文件不要分发。这些作品的文件也不进 CI 的镜像快照，所以这种版本只能用本机抓取的镜像构建。
+自己看的版本可以加 `--include-copyrighted`，收入全部 488 部。这时 `Flavour` 变成 `nopic-private`，这个文件不要分发。许可照样逐个检查：写明 CC BY 等的照常标蓝色；其余的标橙色，标题下写“著作権あり”，或写出许可名称，例如 CC BY-NC 4.0。这些作品的文件也不进 CI 的镜像快照，所以这种版本只能用本机抓取的镜像构建。
 
 ## 编码
 
@@ -102,53 +108,17 @@ uv run python scripts/make_gaiji_table.py <aozora-proof 的目录>
 ## 版面和链接
 
 - 删除 jQuery 和其他脚本、用脚本生成的目录占位和图书卡片链接。标题锚点（`midashi_anchor`）有 2 个以上时，生成静态目录。
+- 页面由四部分组成：标题区 `div.metadata`、正文 `div.main_text`、底本信息 `div.bibliographical_information` 和表记说明 `div.notation_notes`。底本信息加上 `id="az-colophon"`，供页面顶部的许可说明链接。
+- 波特绘本的译本等少数文件，把底本信息和许可声明放在 `div.after_text` 里，也当作底本信息。两者都有时，`after_text` 算正文后的附记，放在底本信息前面。2026 年 12 月的样本里有 9 个这样的文件。
+- 旧格式的文件没有 `div.metadata`，标题和作者行直接写在 `<body>` 下。转换时把正文前的这些标题收进一个 `div.metadata`。样本里有 70 个这样的文件。
+- 标题区里作者、译者、副标题等 `h2`，改成同类名的 `<p>`。原因见 [reading.md](reading.md) 的“读屏和朗读”一节。
+- `<body>` 里还有带文字、但不属于上面任何一部分的块时，它不会进页面，数量记在报告的 `conversion.parts_dropped` 里。样本里是 0。
 - 插图换成“［図版省略］”。`alt` 有实际内容时附在后面。
-- 指向其他作品、图书卡片、作家页的链接，改成 ZIM 内的页面。指向站内 zip、图片等文件的链接去掉，只留文字。其余链接改成绝对地址，联网时可以打开。
+- 指向其他作品、图书卡片、作家页的链接，改成 ZIM 内的页面。指向站内 zip、图片等文件的链接去掉，只留文字。其余链接改成绝对地址，联网时可以打开，并加上 `rel="external"`，原有的 `rel`（例如 `license`）保留。
 - `margin-left`、`text-align: right` 等物理方向的样式，改成 `margin-inline-start`、`text-align: end`。这样字下げ和地付き在竖排时也不会错位。
 - 振假名保留为 `<ruby>`。
 - 原文在标题区和正文的开头、结尾用 `<br />` 排出空行。竖排时它们会变成空列，所以删掉块首尾的 `<br />`。
 - 文本版的注记里，字下げ（单行，以及“ここから…字下げ”到“ここで字下げ終わり”）、地付き、地から N 字上げ和傍点，转成对应的版面。其他注记原样显示，内容不丢。
-
-## 阅读页
-
-阅读页不靠脚本也能完整阅读。`reader.js` 运行时，再加上阅读工具。
-
-- 不运行脚本时（例如 Kiwix JS 的受限模式），页面是普通的横排网页。从上到下依次是标题、目录、正文、底本信息、图书卡片和“この版について”。
-- 脚本运行后，页头多出四个按钮：縦書き、ゴシック、Ａ－、Ａ＋。设置存在 `localStorage` 里，其他作品也沿用。Kiwix Desktop 退出时会清掉它。各平台的差别写在“この ZIM について”页的“閲覧環境による違い”一节。
-- 竖排时页面本身不滚动。页头留在上方，正文占满窗口的其余部分，从右向左横向滚动。滚轮、方向键、PageUp/PageDown、空格和 Home/End 都按阅读方向翻动。目录链接跳到对应的标题，页脚移到正文末尾。
-- 切换竖排、字体和字号时，当前读到的字留在原位。
-
-竖排时，滚轮和按键的翻动是平滑的：
-
-- 脚本用 `requestAnimationFrame` 逐帧逼近目标，每帧走完剩下距离的约三分之一。一格滚轮（100 px）约 170 ms 到位。
-- 连续翻动时，目标位置累加。
-- 触摸板每次只送几个像素，本身已经连贯。小于 40 px 的滚动直接移动，不加缓动。
-- 手指滑动、拖动滚动条或页内查找改变了位置时，缓动立即停下。
-- 系统要求减少动态效果（`prefers-reduced-motion`）时，不做缓动。
-
-`scrollLeft` 在竖排容器里有三种取值方式：标准浏览器从 0 往负数走；Chromium 85 以前（Kiwix Desktop 用的是 Chromium 83）从最大值往 0 走；EdgeHTML 从 0 往正数走。脚本启动时用一个从右向左的探测元素判断是哪一种，缓动在三种方式下都按“从开头读了多远”计算。
-
-触屏上：
-
-- 竖排正文用手指左右滑动。这是浏览器原生的滚动，脚本不接管。
-- 阅读页的 `<html>` 设了 `overscroll-behavior: none`。滑到头时，不会触发下拉刷新、回弹和滑动返回。
-- 粗指针（`pointer: coarse`）下，页头按钮至少 2.25rem 高，目录项占满整行，可折叠标题的上下留白也加大。
-- 窄屏上，外字的说明放在字的下方，放不下时放在上方，不遮住字。
-
-触屏在无头 Edge 158 上测试：390×844、DPR 3 的手机视口，打开触摸模拟，用 CDP 的 `Input.dispatchTouchEvent` 逐帧发送触摸点。无头模式下，`Input.synthesizeScrollGesture` 不产生 touchmove，不能用来测滑动。真机、Kiwix Desktop 和 iOS、Android 的 WebView 没有测过。
-- 脚本只用 ES5 语法，事件都用 `addEventListener` 挂。各平台的阅读器会给页面设置 `onclick`、`onscroll` 等属性，脚本不覆盖它们。
-
-字体固定按日文排版。`<html>` 和 `<body>` 都带 `lang="ja"`，因为 Kiwix JS 的受限模式会丢掉 `<html>` 的属性。字体栈从 macOS、Windows 和 Linux 常见的日文字体排起，最后是通用族 `serif` 或 `sans-serif`，由浏览器按 `lang="ja"` 选字体。Android 没有能按名字调用的日文字体，总是走到这一步。
-
-不用 `system-ui` 一类的系统字体。它们跟随系统语言，在中文系统上可能选中文字体，汉字和标点会变成中文字形。
-
-Windows 的 Yu Gothic Regular 在屏幕上太细，所以字体栈要的是 Medium。按名字要 Medium 时没有对应的粗体，浏览器只能把 Medium 加粗。我们用 `@font-face` 的 `local()` 定义了“AZ Yu Gothic”：常规字用 Medium，粗体用 Bold。
-
-在 Edge 158 上实测，界面语言为 zh-CN、en-US、ja 时结果相同：正文是 Yu Mincho，粗体标题是 Yu Mincho Demibold，黑体部分是 Yu Gothic Medium，黑体粗体是 Yu Gothic Bold。
-
-## 界面文字
-
-我们自己写的日文一律用常体（である体），不用です・ます。范围包括页头按钮、首页、作家页、“この ZIM について”、每页的“この版について”和 ZIM 元数据的 LongDescription。片假名术语有通行的汉字词时，改用汉字词，例如“ルビ”写成“振り仮名”。`tests/test_pages.py` 会检查这些文字里有没有です・ます。
 
 ## 同名作品
 
@@ -178,7 +148,7 @@ libzim 默认从 HTML 里抽文字建索引，振假名会夹在正文里，例�
 | `titles/a` … `titles/n`、`titles/zz` | 作品名五十音索引 |
 | `new` | 按公开日排列的新作 |
 | `person/{人物ID}` | 作家页：生卒年、人物介绍、作品列表 |
-| `book/{作品ID}` | 阅读页：目录、正文、底本信息、可折叠的图书卡片 |
+| `book/{作品ID}` | 阅读页：许可说明、目录、正文、底本信息、可折叠的图书卡片 |
 | `about` | 收录范围、转换方式、许可、索引核对结果 |
 | `_/style.css`、`_/reader.js`、`_/icon.png` | 样式、阅读工具、图标 |
 

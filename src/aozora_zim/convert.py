@@ -35,6 +35,7 @@ _CHARSET = re.compile(rb"""(?:charset|encoding)\s*=\s*["']?([A-Za-z0-9_\-]+)""")
 _SJIS_NAMES = {"shift_jis", "shift-jis", "sjis", "x-sjis", "windows-31j", "cp932", "ms932", "ms_kanji"}
 _BORING_ALT = re.compile(r"^[（(]?\s*(?:図|挿絵|挿画|写真|図版|画像|illustration)?\s*\d*\s*[）)]?$")
 _ASSET_EXT = (".png", ".jpg", ".jpeg", ".gif", ".zip", ".ebk", ".pdf", ".css", ".js", ".lit", ".book")
+COLOPHON_ID = "az-colophon"  # the colophon of a work, which the license note on top of the page links to
 
 LinkResolver = Callable[[str], "str | None"]
 
@@ -323,7 +324,9 @@ def _rewrite_links(root: etree._Element, page_url: str, resolve: LinkResolver, s
             stats["links_dropped"] += 1
         else:
             a.set("href", absolute)
-            stats["links_external"] += 1
+            rel = (a.get("rel") or "").split()  # e.g. rel="license" on a Creative Commons link
+            a.set("rel", " ".join([*rel, "external"]) if "external" not in rel else " ".join(rel))
+            stats["links_external"] += 1  # offline it leads nowhere: the style marks it
 
 
 def _toc(main: etree._Element) -> list[tuple[int, str, str]]:
@@ -340,6 +343,41 @@ def _toc(main: etree._Element) -> list[tuple[int, str, str]]:
         if text:
             items.append((level, anchor.get("id"), text))
     return items
+
+
+def _top(el: etree._Element | None, body: etree._Element) -> etree._Element | None:
+    """The child of <body> that holds el, or None when el is not in <body>."""
+    while el is not None and el.getparent() is not body:
+        el = el.getparent()
+    return el
+
+
+def _loose_title(body: etree._Element, main: etree._Element) -> etree._Element | None:
+    """Older files have no div.metadata: the title and the author lines are headings right in
+    <body>, before the text. Gather them into one, as the newer files have it."""
+    top = _top(main, body)
+    heads = []
+    for el in body:
+        if el is top:
+            break
+        if isinstance(el.tag, str) and el.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            heads.append(el)
+    if not heads:
+        return None
+    meta = lhtml.Element("div", {"class": "metadata"})
+    for el in heads:
+        meta.append(el)
+    if heads[0].tag == "h1" and not heads[0].get("class"):
+        heads[0].set("class", "title")
+    return meta
+
+
+def _left_out(body: etree._Element, kept: list[etree._Element | None]) -> int:
+    """Parts of <body> with text in them that no part of the page took: the build report counts
+    them, so that a new layout of the source files does not lose text unseen."""
+    tops = [t for t in (_top(k, body) for k in kept) if t is not None]
+    return sum(1 for el in body
+               if isinstance(el.tag, str) and not any(el is t for t in tops) and el.text_content().strip())
 
 
 def convert_work_html(raw: bytes, page_url: str, resolve: LinkResolver) -> Converted:
@@ -365,8 +403,25 @@ def convert_work_html(raw: bytes, page_url: str, resolve: LinkResolver) -> Conve
     main = body.find('.//div[@class="main_text"]')
     biblio = body.find('.//div[@class="bibliographical_information"]')
     notes = body.find('.//div[@class="notation_notes"]')
+    # Some newer files, such as the translations of Beatrix Potter, hold the colophon in
+    # div.after_text. Next to a colophon of its own it is text after the work: it goes before it.
+    after = body.find('.//div[@class="after_text"]')
+    if biblio is None and after is not None:
+        biblio, after = after, None
+        biblio.set("class", "bibliographical_information after_text")
+    if meta is None and main is not None:
+        meta = _loose_title(body, main)
+    if main is not None:
+        stats["parts_dropped"] += _left_out(body, [meta, main, after, biblio, notes])
     _trim_breaks(meta)
     _trim_breaks(main)
+    if meta is not None:
+        # The author and subtitle lines are no headings: the readers' own tables of contents
+        # list every heading as a chapter.
+        for h in meta.iter("h2", "h3", "h4", "h5", "h6"):
+            h.tag = "p"
+    if biblio is not None:
+        biblio.set("id", COLOPHON_ID)
 
     if main is not None:
         legacy = False
@@ -386,7 +441,7 @@ def convert_work_html(raw: bytes, page_url: str, resolve: LinkResolver) -> Conve
         head_html=_outer(meta),
         toc=toc,
         body_html=body_html,
-        colophon_html=_outer(biblio),
+        colophon_html=_outer(after) + _outer(biblio),
         notes_html=_outer(notes),
         encoding=enc,
         legacy=legacy,

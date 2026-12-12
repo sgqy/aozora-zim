@@ -418,10 +418,13 @@ def colophon_dates(text: str) -> list[str]:
 # Licenses that let anyone copy and redistribute, also commercially, with
 # attribution: enough for a ZIM that others may mirror. NC and ND are left out.
 FREE_LICENSES = {"by", "by-sa", "cc0"}
+# The jurisdiction is a path segment of its own: .../by/2.1/jp/, not the "de" of .../by/4.0/deed.ja.
 _CC_URL = re.compile(
-    r"creativecommons\.org/(?:licenses/([a-z-]+)/(\d\.\d)(?:/([a-z]{2}))?|publicdomain/zero/1\.0)", re.I
+    r"creativecommons\.org/(?:licenses/([a-z-]+)/(\d\.\d)(?:/([a-z]{2})(?![a-z]))?|publicdomain/zero/1\.0)", re.I
 )
-_CC_NAME = re.compile(r"クリエイティブ・?コモンズ[\s　「]*(表示(?:[\s　\-－‐・]*(?:非営利|継承|改変禁止))*)")
+_CC_NAME = re.compile(
+    r"クリエイティブ・?コモンズ[\s　「]*(表示(?:[\s　\-－‐・]*(?:非営利|継承|改変禁止))*)(?:[\s　]*(\d\.\d))?(?:[\s　]*(日本))?"
+)
 _CC_PARTS = {"非営利": "nc", "改変禁止": "nd", "継承": "sa"}
 
 
@@ -439,7 +442,7 @@ def cc_license(text: str) -> tuple[str, str] | None:
     if m:
         parts = [p for word, p in _CC_PARTS.items() if word in m[1]]
         code = "-".join(["by", *sorted(parts, key=["nc", "sa", "nd"].index)])
-        return code, "CC " + code.upper()
+        return code, " ".join(["CC", code.upper(), *([m[2]] if m[2] else []), *(["JP"] if m[3] else [])])
     return None
 
 

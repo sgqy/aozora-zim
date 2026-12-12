@@ -136,7 +136,12 @@ def test_cc_license_from_the_colophon():
         "（http://creativecommons.org/licenses/by/2.1/jp/）によって公開されています。\n翻訳者：大久保ゆう"
     )
     assert cc_license(potter) == ("by", "CC BY 2.1 JP")
-    assert cc_license("底本：…\nクリエイティブ・コモンズ 表示-非営利-継承 4.0 国際") == ("by-nc-sa", "CC BY-NC-SA")
+    assert cc_license("底本：…\nクリエイティブ・コモンズ 表示-非営利-継承 4.0 国際") == ("by-nc-sa", "CC BY-NC-SA 4.0")
+    assert cc_license("底本：…\nクリエイティブ・コモンズ 表示 2.1 日本 ライセンス") == ("by", "CC BY 2.1 JP")
+    # the page of the license is no jurisdiction: "de" of deed.ja, "le" of legalcode
+    assert cc_license("底本：…\nhttps://creativecommons.org/licenses/by/4.0/deed.ja") == ("by", "CC BY 4.0")
+    assert cc_license("底本：…\nhttps://creativecommons.org/licenses/by-sa/4.0/legalcode") == ("by-sa", "CC BY-SA 4.0")
+    assert cc_license("底本：…\nhttp://creativecommons.org/licenses/by-nc-nd/2.1/jp/deed.ja") == ("by-nc-nd", "CC BY-NC-ND 2.1 JP")
     assert cc_license("底本：…\nhttps://creativecommons.org/publicdomain/zero/1.0/") == ("cc0", "CC0 1.0")
     assert cc_license("底本：「全集」筑摩書房\n2006年7月26日作成") is None
 
@@ -228,6 +233,50 @@ def test_convert_rewrites_physical_styles_and_links():
     assert "［図版省略］" in conv.body_html and "fig.png" not in conv.body_html
 
 
+def test_convert_marks_links_out_and_keeps_headings_for_the_text():
+    """Native tables of contents list every heading: the author lines become paragraphs. The colophon
+    gets an id for the note on top of the page, and links out of the ZIM are marked."""
+    page = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body>'
+        '<div class="metadata"><h1 class="title">猫</h1><h2 class="subtitle">副題</h2><h2 class="author">夏目漱石</h2></div>'
+        '<div class="main_text"><a href="https://example.org/a">外</a></div>'
+        '<div class="bibliographical_information">底本：</div></body></html>'
+    ).encode("cp932")
+    conv = convert_work_html(page, "https://www.aozora.gr.jp/cards/000081/files/1_2.html", lambda u: None)
+    assert '<p class="subtitle">副題</p><p class="author">夏目漱石</p>' in conv.head_html and "<h2" not in conv.head_html
+    assert '<div class="bibliographical_information" id="az-colophon">' in conv.colophon_html
+    assert '<a href="https://example.org/a" rel="external">外</a>' in conv.body_html
+
+
+def test_convert_keeps_colophons_and_titles_of_other_layouts():
+    """Some files hold the colophon in div.after_text (the Potter translations, with their CC license),
+    older ones put the title and author straight into <body>. Nothing with text goes unseen."""
+    after = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body>'
+        '<div class="metadata"><h1 class="title">あなうさ</h1></div><div class="main_text">本文</div>'
+        '<div class="after_text"><hr /><br />翻訳の底本：…<br />'
+        '<a rel="license" href="http://creativecommons.org/licenses/by/2.1/jp/">CC</a></div>'
+        '<div class="notation_notes">表記について</div><div class="mystery">何か</div></body></html>'
+    ).encode("cp932")
+    conv = convert_work_html(after, "https://www.aozora.gr.jp/cards/001505/files/1_2.html", lambda u: None)
+    assert conv.colophon_html.startswith('<div class="bibliographical_information after_text" id="az-colophon">')
+    assert "翻訳の底本" in conv.colophon_html and 'rel="license external"' in conv.colophon_html
+    assert conv.stats["parts_dropped"] == 1  # div.mystery
+
+    both = after.replace(b'<div class="notation_notes">', '<div class="bibliographical_information">底本：</div><div class="notation_notes">'.encode())
+    conv = convert_work_html(both, "https://www.aozora.gr.jp/cards/001505/files/1_2.html", lambda u: None)
+    assert conv.colophon_html.index('class="after_text"') < conv.colophon_html.index('id="az-colophon"')
+
+    loose = (
+        '<?xml version="1.0" encoding="Shift_JIS"?><html><head><title>t</title></head><body>'
+        '<h1>坊っちゃん</h1><h2>夏目漱石</h2><div class="main_text">本文</div>'
+        '<div class="bibliographical_information">底本：</div></body></html>'
+    ).encode("cp932")
+    conv = convert_work_html(loose, "https://www.aozora.gr.jp/cards/000148/files/1_2.html", lambda u: None)
+    assert conv.head_html == '<div class="metadata"><h1 class="title">坊っちゃん</h1><p>夏目漱石</p></div>'
+    assert conv.stats["parts_dropped"] == 0
+
+
 def test_text_zip_conversion():
     text = (
         "銀河の話\r\n宮沢賢治\r\n\r\n"
@@ -242,6 +291,8 @@ def test_text_zip_conversion():
         zf.writestr("x.txt", text)
     conv = convert_text_zip(buf.getvalue())
     assert conv.title == "銀河の話"
+    assert conv.head_html == '<div class="metadata"><h1 class="title">銀河の話</h1><p class="author">宮沢賢治</p></div>'
+    assert 'id="az-colophon"' in conv.colophon_html
     assert "<ruby><rb>獰悪</rb><rp>（</rp><rt>どうあく</rt>" in conv.body_html
     assert "挘" in conv.body_html and conv.stats["gaiji_notes_mapped"] == 1
     assert '岩<span class="gaiji" title="「車＋兀」、176-8">軏</span>の上' in conv.body_html

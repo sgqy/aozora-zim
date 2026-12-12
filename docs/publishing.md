@@ -178,7 +178,7 @@ uv run aozora-zim build --only-persons 148,1505,1569
 - 默认构建，没有加 `--include-copyrighted`。构建报告里 `counts.copyrighted_included` 不存在或为 0，`licenses` 里只有 CC BY、CC BY-SA、CC0 一类的许可。
 - `Publisher` 已改成你的公开名号。
 - 首页、“この ZIM について”页和每部作品末尾的“この版について”写明了来源和非官方身份。青空文库的处理规准写明，用“青空文庫”的名字表示出处，不代表青空文库参与或认可。
-- 构建报告里的 `failures` 为空，`decode_errors` 和 `gaiji_unmapped` 的数量看过，没有异常增多。
+- 构建报告里的 `failures` 为空，`parts_dropped` 为 0，`decode_errors` 和 `gaiji_unmapped` 的数量看过，没有异常增多。
 
 ## 发布途径
 
