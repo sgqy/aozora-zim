@@ -162,15 +162,15 @@ uv run aozora-zim build --only-persons 148,1505,1569
 uv run aozora-zim build
 ```
 
-结果是 `out/aozorabunko_ja_all_nopic_2026-12.zim`，408,838,130 字节（约 409 MB）：
+结果是 `out/aozorabunko_ja_all_nopic_2026-12.zim`，408,846,683 字节（约 409 MB）：
 
 - 17,563 部作品，其中 218 部按 CC 许可收录：CC BY 2.1 JP 167 部，CC BY 3.0 24 部，CC BY 4.0 19 部，CC BY-SA 3.0 6 部，CC BY-SA 4.0 2 部。
 - 7 部作品只在外部网站，只生成书目页。
 - 1,119 位作家。
-- 17,560 部从文本版转换，3 部用 XHTML，没有转换失败。
+- 17,559 部从文本版转换，4 部用 XHTML，没有转换失败。用 XHTML 的 4 部里，1 部站内没有文本版，2 部（50710、58100）的 zip 还没下载成功，1 部（52731）的文本版装的是另一部作品。
 - 内嵌字体 3.1 MB。
 
-构建用时约 4 分钟（253 秒）。zimcheck 3.8.0 通过，检查用时 39 秒。
+构建用时约 4 分钟（260 秒）。zimcheck 3.8.0 通过，检查用时 42 秒。
 
 ## ZIM 的名字和元数据
 
