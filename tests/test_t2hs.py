@@ -723,9 +723,18 @@ def test_dash_lines_that_divide_sections():
     # after the header; t2hs.rb skips everything up to the second one
     sections = "".join(f"第{n}節<br />\r\n" for n in range(1, 120))
     res = to_xhtml(HEADER + "-----\r\n" + sections.replace("<br />", "") + "-----\r\n後記\r\n" + COLOPHON)
-    assert res.warnings == ["警告(4行目):記号の説明を閉じる区切り線が100行以内にないので、区切り線を本文として読みます"]
+    assert res.warnings == ["警告(4行目):区切り線の間が記号の説明ではないので、区切り線を本文として読みます"]
     assert '<div class="main_text"><br />\r\n-----<br />\r\n第1節<br />\r\n' in res.xhtml
     assert "第119節<br />\r\n-----<br />\r\n後記<br />\r\n" in res.xhtml
+
+
+def test_a_short_section_between_dash_lines_is_no_legend():
+    # 664: a preface of 15 lines between the first two lines of dashes
+    res = to_xhtml(HEADER + "-----\r\n\r\n序\r\n\r\n\u3000二十年も前に詩を書き初めた。\r\n\r\n（入力者注）\r\n"
+                   "底本には別の序がある。\r\n\r\n-----\r\n\r\n通信詩集\r\n" + COLOPHON)
+    assert res.warnings == ["警告(4行目):区切り線の間が記号の説明ではないので、区切り線を本文として読みます"]
+    assert '<div class="main_text"><br />\r\n-----<br />\r\n<br />\r\n序<br />\r\n' in res.xhtml
+    assert "二十年も前に詩を書き初めた。" in res.xhtml and "-----<br />\r\n<br />\r\n通信詩集<br />" in res.xhtml
 
 
 def test_blank_lines_after_header_then_body():

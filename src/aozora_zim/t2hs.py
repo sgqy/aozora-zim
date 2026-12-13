@@ -7,9 +7,10 @@ Shift_JIS, CRLF line ends, the header block (div.metadata), div.main_text, the
 colophon (div.bibliographical_information), the notation notes
 (div.notation_notes, with the gaiji_list table) and the card block.
 
-Reference: this is a port of t2hs.rb as kept in aozorahack/aozora2html
-(orig/t2hs.rb, CC0-1.0), checked against aozora2html master (CC0-1.0), its
-tests, and the files published on www.aozora.gr.jp. The tables of accent
+Reference: this is a port of t2hs.rb 0.3.1 as aozorahack/aozora2html added it
+in its first commit (251dafb, 2015-06-05, taken from the txt2xhtml package of
+Aozora Bunko; the repository is CC0-1.0), checked against aozora2html master
+(CC0-1.0), its tests, and the files published on www.aozora.gr.jp. The tables of accent
 letters and decorations come from aozora2html (CC0-1.0). Where t2hs.rb and
 aozora2html differ, the published files decide, so this module follows
 t2hs.rb: LF line ends inside the rows of the gaiji table, ``&``, ``"``, ``<``
@@ -23,8 +24,10 @@ Where the published files show nothing, t2hs.rb decides (for example the
 "//" in the image path of a 「ワ゛」 note).
 
 Deliberate differences from t2hs.rb. What they say t2hs.rb does is read from
-its code, or is what this port did before the change; t2hs.rb itself has not
-been run on these texts:
+its code, or is what this port did before the change. In December 2026
+t2hs.rb 0.3.1 (on Ruby 1.9.3) and aozora2html 9ca5395 were run on all 17,624
+texts; where a point names texts or counts them, those runs show the same
+unless it says otherwise:
 
 * t2hs.rb stops at an error (a note crossing a line end, a block still open at
   the colophon, a wrong closing note, two rubies on one word, an undefined
@@ -64,16 +67,21 @@ been run on these texts:
   t2hs.rb opens a warichu for it that never closes.
 * In a hanging indent (折り返して…字下げ) a line that gets no opening <div>, such
   as a heading, gets no closing </div> either (t2hs.rb writes one).
-* A legend block must close within 100 lines (the longest in the library has
-  29). Otherwise its first line of dashes is read as body text: one text from
-  1999 uses such lines to divide its sections, and t2hs.rb skips the 1,124
-  lines up to the second one. After the header's blank line, more blank lines
-  lead to the body unless a legend follows them, as in lib/aozora2html.rb;
-  t2hs.rb skips to the second line of dashes (900 lines of another text).
+* The lines between the two lines of dashes after the header are skipped as a
+  legend only if they say what the marks mean (記号, 表記について, or a line
+  that starts like 《》：) in at most 100 lines; the longest legend in the
+  library has 26. Otherwise the lines of dashes are body text: two texts from
+  1999 divide their sections with them, and both t2hs.rb and aozora2html skip
+  what lies between the first two (1,123 lines of 652, the preface of 664).
+  After the header's blank line, more blank lines lead to the body unless a
+  legend follows them, as in lib/aozora2html.rb; t2hs.rb skips to the second
+  line of dashes (900 lines of 651).
 * A block that one note opens with several kinds (［＃ここから２字下げ、２０字詰め］)
   closes with a note that names any of them. The texts nearly always name the
-  first (字下げ終わり); t2hs.rb accepts only the last, so the blocks stayed open
-  and nested to the end of the text.
+  first (字下げ終わり). t2hs.rb accepts only the last and stops at a note that
+  names another (33 of the 34 texts with such a block; the other one stops
+  earlier). This port, when it only warned, left the blocks open and nested
+  to the end of the text.
 * More header lines name a translator or an editor than in t2hs.rb. A
   translator: lines that end in 「　やく」, 訳註 or 訳注, that have Latin letters
   after 訳 and a space (石波杏訳　Kyo Ishinami), or that start with "Translated
@@ -844,8 +852,15 @@ class _EOF:
 EOF = _EOF()
 
 
-# The longest legend block in the library has 29 lines; a longer one is not a legend.
+# The lines between the two lines of dashes after the header are a legend if they say what the marks
+# mean, in at most LEGEND_MAX lines; the longest legend in the library has 26. Two texts from 1999 divide
+# their sections with such lines instead: 652 (1,123 lines of poems) and 664 (a preface of 15 lines).
 LEGEND_MAX = 100
+_LEGEND_WORDS = re.compile(r"記号|表記について|^(?:《》|［＃］|｜)：", re.M)
+
+
+def _is_legend(block: list[str]) -> bool:
+    return len(block) <= LEGEND_MAX and bool(_LEGEND_WORDS.search("\n".join(block)))
 
 
 class _Stream:
@@ -899,7 +914,7 @@ class _Stream:
         None if the first line that is not blank is not a line of dashes; the end
         is None if no later line of dashes closes the block.
         """
-        rest = ([] if self.eof else [self.cur[self.pos:]]) + self.lines[self.next:]
+        rest = self._rest()
         start = next((i for i, s in enumerate(rest) if s != ""), None)
         if start is None or not re.fullmatch("-+", rest[start]):
             return None
@@ -908,8 +923,14 @@ class _Stream:
 
     def dash_line_ahead(self) -> int | None:
         """How many lines after the current one the next line of dashes is, or None."""
-        rest = ([] if self.eof else [self.cur[self.pos:]]) + self.lines[self.next:]
-        return next((i for i, s in enumerate(rest) if re.fullmatch("-+", s)), None)
+        return next((i for i, s in enumerate(self._rest()) if re.fullmatch("-+", s)), None)
+
+    def ahead(self, n: int) -> list[str]:
+        """The next ``n`` lines, the rest of the current one first."""
+        return self._rest()[:n]
+
+    def _rest(self) -> list[str]:
+        return ([] if self.eof else [self.cur[self.pos:]]) + self.lines[self.next:]
 
 
 class _Context:
@@ -1973,7 +1994,7 @@ class _Root(_Parser):
             self.warn("ヘッダーの後に空行がありません")
             self.process_header()
             end = self.stream.dash_line_ahead()
-            if end is not None and end <= LEGEND_MAX:
+            if end is not None and _is_legend(self.stream.ahead(end)):
                 self.section = "chuuki_in"
             else:
                 self.section = "body"
@@ -2072,7 +2093,7 @@ class _Root(_Parser):
                 continue
             if c == "\r\n":
                 span = self.stream.legend_span()
-                if span and span[1] is not None and span[1] - span[0] <= LEGEND_MAX:
+                if span and span[1] is not None and _is_legend(self.stream.ahead(span[1])[span[0] + 1:]):
                     if i == 0:
                         self.warn("ヘッダーの後の空行から、二つ目の区切り線までを読み飛ばします", self.stream.line + 1)
                     self.section = "chuuki"
@@ -2084,7 +2105,7 @@ class _Root(_Parser):
                 elif span[1] is None:
                     self.error("記号の説明を閉じる区切り線がありません", self.stream.line + 1)
                 else:
-                    self.warn(f"記号の説明を閉じる区切り線が{LEGEND_MAX}行以内にないので、区切り線を本文として読みます",
+                    self.warn("区切り線の間が記号の説明ではないので、区切り線を本文として読みます",
                               self.stream.line + 1)
             self.section = "body"
             self.out.append("<br />\r\n")
