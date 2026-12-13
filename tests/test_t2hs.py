@@ -675,6 +675,14 @@ def test_document():
     assert to_xhtml(text.replace("\r\n", "\n")) == res
 
 
+def test_colophon_links_the_https_home_too():
+    # as the pages made since 2019 do
+    res = to_xhtml(HEADER + "本文\r\n" + COLOPHON
+                   + "このファイルは、インターネットの図書館、青空文庫（https://www.aozora.gr.jp/）で作られました。\r\n")
+    assert ('<a href="https://www.aozora.gr.jp/">青空文庫（https://www.aozora.gr.jp/）</a>で作られました。<br />\r\n'
+            in res.xhtml)
+
+
 def test_missing_last_line_end():
     res = to_xhtml(HEADER + "本文\r\n" + "底本：「作品集」出版社")
     assert res.warnings == ["エラー(5行目):改行コードを、「CR+LF」にあらためてください"]
@@ -711,9 +719,34 @@ def test_jisage_lines():
 
 
 def test_jisage_alone():
-    # A note alone on its line opens a block that t2hs.rb never closes in the output.
-    out, _ = body("［＃２字下げ］\r\n本文\r\n")
-    assert out == '<div class="jisage_2" style="margin-left: 2em">\r\n本文<br />\r\n'
+    # A note alone on its line opens a block. t2hs.rb keeps no closing tag for it,
+    # so its div stayed open to the end of the text; the port closes it.
+    out, warnings = body("［＃２字下げ］\r\n本文\r\n［＃字下げ終わり］\r\n"
+                         "［＃ここより３字下げ］\r\n詩\r\n［＃ここで字下げ終わり］\r\n")
+    assert warnings == []
+    assert out == ('<div class="jisage_2" style="margin-left: 2em">\r\n本文<br />\r\n</div><br />\r\n'
+                   '<div class="jisage_3" style="margin-left: 3em">\r\n詩<br />\r\n</div>\r\n')
+
+
+def test_jisage_alone_closed_by_the_next_one():
+    out, warnings = body("［＃次行は三字下げ］\r\n一\r\n［＃次行は四字下げ］\r\n二\r\n［＃字下げここまで］\r\n")
+    assert warnings == []
+    assert out == ('<div class="jisage_3" style="margin-left: 3em">\r\n一<br />\r\n'
+                   '</div><div class="jisage_4" style="margin-left: 4em">\r\n二<br />\r\n</div><br />\r\n')
+
+
+def test_jisage_alone_in_a_block():
+    # The closing tags stay paired with their blocks: the frame closes too.
+    out, warnings = body("［＃ここから罫囲み］\r\n［＃２字下げ］\r\n本文\r\n［＃字下げ終わり］\r\n［＃ここで罫囲み終わり］\r\n")
+    assert warnings == []
+    assert out == ('<div class="keigakomi" style="border: solid 1px">\r\n'
+                   '<div class="jisage_2" style="margin-left: 2em">\r\n本文<br />\r\n</div><br />\r\n</div>\r\n')
+
+
+def test_jisage_alone_open_at_colophon():
+    out, warnings = body("［＃２字下げ］\r\n本文\r\n")
+    assert warnings == ["エラー(6行目):字下げ中に本文が終了しました"]
+    assert out == '<div class="jisage_2" style="margin-left: 2em">\r\n本文<br />\r\n</div>\r\n'
 
 
 def test_jisage_block_with_text():
@@ -786,6 +819,88 @@ def test_frontref_gaiji_without_sharp():
     # 「1」はローマ数字、1-13-21: the image of t2hs.rb has an empty alt text
     out, _ = body("詩集1［＃「1」はローマ数字、1-13-21］\r\n")
     assert out == '詩集<img src="../../../gaiji/1-13/1-13-21.png" alt="※()" class="gaiji" /><br />\r\n'
+
+
+def test_gaiji_note_in_a_gaiji_note():
+    # t2hs.rb took the inner code (1-85-57) for the outer character and put the inner
+    # <img> into alt="". Without a code of its own the outer one is unembedded.
+    res = to_xhtml(HEADER + "※［＃「姉」の正字、「女＋※［＃第3水準1-85-57］のつくり」、80-6］《あね》\r\n" + COLOPHON)
+    inner = '<img src="../../../gaiji/1-85/1-85-57.png" alt="※(第3水準1-85-57)" class="gaiji" />'
+    assert ('<div class="main_text"><br />\r\n<ruby><rb>※</rb><rp>（</rp><rt>あね</rt><rp>）</rp></ruby>'
+            f'<span class="notes">［＃「姉」の正字、「女＋{inner}のつくり」、80-6］</span><br />\r\n') in res.xhtml
+    assert f"\t\t\t\t「姉」の正字、「女＋{inner}のつくり」\n" in res.xhtml  # the row of the gaiji table
+
+
+def test_gaiji_note_in_a_gaiji_note_with_its_own_code():
+    out, _ = body("※［＃「女＋※［＃第3水準1-85-57］」、第3水準1-15-40］\r\n")
+    assert out == ('<img src="../../../gaiji/1-15/1-15-40.png" alt="※(「女＋※(第3水準1-85-57)」、第3水準1-15-40)" '
+                   'class="gaiji" /><br />\r\n')
+
+
+def test_warichu_written_as_a_block():
+    # t2hs.rb made 「ここから割り注」 an editor note and still wrote the </span> of the end.
+    out, warnings = body("本文［＃ここから割り注］注の文［＃割り注終わり］本文\r\n本文［＃ここから割り注］注［＃ここで割り注終わり］\r\n")
+    assert warnings == []
+    assert out == ('本文<span class="warichu">（注の文）</span>本文<br />\r\n'
+                   '本文<span class="warichu">（注）</span><br />\r\n')
+
+
+def test_warichu_opened_in_an_accent_block():
+    # 〔 opens an accent block up to the first 〕: the warichu opens in a nested parser
+    # and closes in the main one.
+    out, warnings = body("本文〔［＃割り注］注〔Scho:pfer〕 続き［＃割り注終わり］〕本文\r\n")
+    assert warnings == []
+    assert out.count('<span class="warichu">') == 1 and out.count("</span>") == 1
+
+
+def test_warichu_end_without_start():
+    out, warnings = body("本文［＃割り注終わり］本文\r\n")
+    assert warnings == ["警告(4行目):「割り注終わり」に対応する割り注の始まりがありません"]
+    assert out == '本文<span class="notes">［＃割り注終わり］</span>本文<br />\r\n'
+
+
+def test_a_note_that_mentions_warichu():
+    # t2hs.rb opened a warichu for any note with 割り注 in it, and it never closed
+    out, warnings = body("解説――細字の部分［＃「細字の部分」は割り注で処理］――は\r\n")
+    assert warnings == []
+    assert out == '解説――細字の部分<span class="notes">［＃「細字の部分」は割り注で処理］</span>――は<br />\r\n'
+
+
+def test_heading_in_a_hanging_indent():
+    # the heading line opens no <div class="burasage">, so it closes none (t2hs.rb wrote a stray </div>)
+    out, warnings = body("［＃ここから２字下げ、折り返して３字下げ］\r\n本文\r\n見出し［＃「見出し」は中見出し］\r\n"
+                         "次の文\r\n［＃ここで字下げ終わり］\r\n")
+    assert warnings == []
+    assert out == ('<div class="burasage" style="margin-left: 3em; text-indent: -1em;">本文</div>\r\n'
+                   '<h4 class="naka-midashi"><a class="midashi_anchor" id="midashi10">見出し</a></h4>\r\n'
+                   '<div class="burasage" style="margin-left: 3em; text-indent: -1em;">次の文</div>\r\n')
+
+
+def test_front_reference_to_accent_notation():
+    out, warnings = body("音は〔ki:〕［＃「〔ki:〕」は縦中横］で、〔condamne'〕［＃「〔condamne'〕」は斜体］\r\n")
+    assert warnings == []
+    assert out == ('音は<span dir="ltr">k<img src="../../../gaiji/1-09/1-09-69.png" alt="※(ダイエレシス付きI小文字)" class="gaiji" />'
+                   '</span>で、<span class="shatai">condamn<img src="../../../gaiji/1-09/1-09-63.png" alt="※(アキュートアクセント付きE小文字)" '
+                   'class="gaiji" /></span><br />\r\n')
+
+
+def test_ruby_in_tatechuyoko():
+    # t2hs.rb counted the pushed <span dir="ltr"> as half-width letters, part of the ruby base
+    out, _ = body("“［＃縦中横］i《アイ》［＃縦中横終わり］”\r\n")
+    assert out == '“<span dir="ltr"><ruby><rb>i</rb><rp>（</rp><rt>アイ</rt><rp>）</rp></ruby></span>”<br />\r\n'
+
+
+def test_translator_in_kana():
+    res = to_xhtml("ピーターラビットのおはなし\r\nベアトリクス・ポッター　Beatrix Potter\r\nおおくぼゆう　やく\r\n\r\n本文\r\n" + COLOPHON)
+    assert ('<h2 class="author">ベアトリクス・ポッター　Beatrix Potter</h2>\r\n'
+            '<h2 class="translator">おおくぼゆう　やく</h2>') in res.xhtml
+
+
+def test_header_and_caption_are_escaped():
+    res = to_xhtml('題名\r\nTHE "BOOK"\r\nA & B\r\n\r\n'
+                   '［＃「Fig 1 from "X"」のキャプション付きの図（fig1_1.png、横10×縦20）入る］\r\n' + COLOPHON)
+    assert '<h2 class="original_title">THE &quot;BOOK&quot;</h2>\r\n<h2 class="author">A &amp; B</h2>' in res.xhtml
+    assert 'alt="「Fig 1 from &quot;X&quot;」のキャプション付きの図" />' in res.xhtml
 
 
 def test_escaping():

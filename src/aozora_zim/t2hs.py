@@ -17,7 +17,8 @@ and ``>`` as the only escaped characters, a front reference that cannot match
 an unembedded gaiji note (it becomes an editor note), alt="※()" for a gaiji
 image made from a front reference without "＃", a leading space in <title>
 when there is no author, no ※ before a gaiji note in the colophon, and the
-colophon link only for the literal "青空文庫（http://www.aozora.gr.jp/）".
+colophon link only for the literal "青空文庫（http://www.aozora.gr.jp/）" (and,
+as in the pages made since 2019, for its https form).
 Where the published files show nothing, t2hs.rb decides (for example the
 "//" in the image path of a 「ワ゛」 note).
 
@@ -45,6 +46,31 @@ Deliberate differences from t2hs.rb:
   per character of the base, joined with &nbsp;.
 * Notes nested in a note keep their own inline and block stacks, and headings
   in them share the heading counter of the page (t2hs.rb crashes on them).
+* A gaiji note that holds another note (※［＃「女＋※［＃第3水準1-85-57］のつくり」、
+  80-6］) takes its code from its own text only. t2hs.rb takes the inner note's
+  code and writes the inner <img> into alt="", which breaks the page. Without a
+  code of its own the note is an unembedded gaiji, as the published pages of
+  such texts show; an embedded one gets the inner image's alt text in its alt.
+* A block indent opened without ここから (a 字下げ note alone on its line) gets
+  its closing </div>. t2hs.rb keeps none for it, so the div stayed open to the
+  end of the text.
+* 「ここから割り注」 starts an inline warichu, and a closing warichu note with
+  nothing open becomes an editor note. t2hs.rb makes the first an editor note
+  and writes a </span> for the second that closes nothing. A note that only
+  mentions 割り注 (［＃「細字の部分」は割り注で処理］) is read like any other note;
+  t2hs.rb opens a warichu for it that never closes.
+* In a hanging indent (折り返して…字下げ) a line that gets no opening <div>, such
+  as a heading, gets no closing </div> either (t2hs.rb writes one).
+* A header line that ends in 「　やく」 names the translator, as 「訳」 does.
+  The published pages of these picture books were corrected by hand.
+* A front reference may quote accent notation: ［＃「〔ki:〕」は縦中横］ applies to
+  the letters made from 〔ki:〕. t2hs.rb cannot match them and leaves the note.
+* The header lines and the alt text of illustrations are escaped like the body
+  text; t2hs.rb writes them raw, so a " in a caption ended the alt attribute.
+* The notation notes say how ／＼ and ／″＼ stand for くの字点, as the published
+  pages did up to 2010. t2hs.rb looks for these marks by comparing characters
+  with binary strings, and on Ruby 1.9 and later these comparisons fail: no
+  page published since 2011 has the item.
 """
 
 from __future__ import annotations
@@ -125,6 +151,10 @@ def _char_type(ch) -> str:
     if type(ch) is str:
         if len(ch) == 1:
             return _CTYPE.get(ch, "else")
+        if ch.startswith("<"):
+            # a tag pushed whole. t2hs.rb classes it by its letters (hankaku), so
+            # ［＃縦中横］i《アイ》 put <span dir="ltr"> into the ruby base.
+            return "else"
         return _str_type(ch)
     if isinstance(ch, _Accent):
         return "hankaku"
@@ -364,6 +394,7 @@ _TRIPLE_RUBY = "1つの単語に3つのルビはつけられません"
 _AOZORA_HOST = "aozora.gr.jp"
 _INFO_MAIL = "info@" + _AOZORA_HOST  # the publisher's contact address, linked in old colophons
 _HOME = "青空文庫（http://www." + _AOZORA_HOST + "/）"
+_HOME_HTTPS = "青空文庫（https://www." + _AOZORA_HOST + "/）"  # linked too in the pages made since 2019
 _OPENER = {"］": "［", "》": "《", "〕": "〔"}
 
 
@@ -839,6 +870,7 @@ class _Context:
         self.images: list[list] = []
         self.warnings: list[str] = []
         self.midashi_id = 0
+        self.warichu_open = 0  # warichu spans opened and not yet closed: a nested parser may open one
 
 
 class _Terminate(Exception):
@@ -852,6 +884,9 @@ class _RubyError(Exception):
 _FRONTREF = re.compile("「([^「」]*(?:「.+」)*[^「」]*)」[に|は|の](「.+」の)*(.+)")
 _IMG = re.compile("(.*)（(fig.+\\.png)(、横([0-9]+)×縦([0-9]+))*）入る")
 _TAIL_END = re.compile(r"(<br />$|</p>$|</h[0-9]>$|<div.*>$|</div>$|^<[^>]*>$)", re.M)
+_TAG = re.compile(r"<[^>]*>")
+_IMG_ALT = re.compile(r'<img [^>]*?alt="([^"]*)"[^>]*/>')
+_INNER_NOTE = re.compile(r'※?<span class="notes">.*?</span>|<img [^>]*/>')
 
 
 # ---------------------------------------------------------------------------
@@ -937,6 +972,7 @@ class _Parser:
         self.buffer = []
         string = string.replace(_INFO_MAIL, f'<a href="mailto: {_INFO_MAIL}">{_INFO_MAIL}</a>')
         string = string.replace(_HOME, f'<a href="http://www.{_AOZORA_HOST}/">{_HOME}</a>')
+        string = string.replace(_HOME_HTTPS, f'<a href="https://www.{_AOZORA_HOST}/">{_HOME_HTTPS}</a>')
         if _TAIL_END.search(string):
             self.out.append(string + "\r\n")
         else:
@@ -1014,8 +1050,15 @@ class _Parser:
 
     def kuten2png(self, substring: str):
         desc = re.sub("「※」[は|の]", "", substring)
-        m = re.search("[12]-[0-9]{1,2}-[0-9]{1,2}", desc)
-        if m and "非0213外字" not in desc and not re.search("※.*※", desc):
+        own = desc
+        if "<" in desc:
+            # A note inside this one is already a tag. t2hs.rb finds that note's code in
+            # the tag and writes the tag into alt="", which breaks the page. Only this
+            # note's own text names its code, and the alt text gets the inner image's alt.
+            own = _TAG.sub("", _INNER_NOTE.sub("", desc))
+            desc = _TAG.sub("", _IMG_ALT.sub(r"\1", desc))
+        m = re.search("[12]-[0-9]{1,2}-[0-9]{1,2}", own)
+        if m and "非0213外字" not in own and not re.search("※.*※", own):
             self.ctx.chuuki["newjis"] = True
             codes = [int(c) for c in m[0].split("-")]
             folder = "%1d-%02d" % (codes[0], codes[1])
@@ -1049,7 +1092,7 @@ class _Parser:
             return self.exec_block_start_command(re.sub("^ここから", "", command, count=1, flags=re.M))
         if re.search("^ここで", command, re.M):
             return self.exec_block_end_command(re.sub("^ここで", "", command, count=1, flags=re.M))
-        if "割り注" in command:
+        if command in ("割り注", "割り注終わり"):  # t2hs.rb: any note with 割り注 in it
             return self.apply_warichu(command)
         if "字下げ" in command:
             return self.apply_jisage(command)
@@ -1198,12 +1241,18 @@ class _Parser:
             self.implicit_close("jisage")
             self.noprint = False  # adhook hack
             self.indent_stack.append("jisage")
+            if not block:  # t2hs.rb keeps no closing tag for it: the div stayed open to the end
+                self.tag_stack.append("</div>")
             return _MultilineJisage(self, width)
         self.buffer.insert(0, _OnelineJisage(self, width))
         return None
 
     def apply_warichu(self, command: str):
         if "終わり" in command:
+            if not self.ctx.warichu_open:  # t2hs.rb writes a </span> that closes nothing
+                self.warn(f"「{command}」に対応する割り注の始まりがありません")
+                return self.apply_rest_notes(command)
+            self.ctx.warichu_open -= 1
             if self.stream.peek_char(0) == "）":
                 self.push_chars("</span>")
             else:
@@ -1211,6 +1260,7 @@ class _Parser:
                 self.push_chars("</span>")
         else:
             check = self.ruby_buf[-1] if self.ruby_buf else None
+            self.ctx.warichu_open += 1
             self.push_chars('<span class="warichu">')
             if not (isinstance(check, str) and re.search("（$", check, re.M)):
                 self.push_chars("（")
@@ -1284,6 +1334,8 @@ class _Parser:
                 match = self.push_block_tag(_FontSize(self, times, daisho), match)
                 self.indent_stack.append(daisho)
         if match == "":
+            if command == "割り注":  # an inline note written as a block (t2hs.rb: an editor note)
+                return self.apply_warichu(command)
             return self.apply_rest_notes("ここから" + command)
         self.tag_stack.append(match)
         return None
@@ -1307,6 +1359,8 @@ class _Parser:
                 if not isinstance(match, _Burasage):
                     self.terprip = False
                 return None
+        if command == "割り注終わり" and self.ctx.warichu_open:
+            return self.apply_warichu(command)
         return self.apply_rest_notes("ここで" + command)
 
     # inline styles
@@ -1418,7 +1472,8 @@ class _Parser:
         if not m:
             return self.apply_rest_notes(command)
         alt, src, _wh, width, height = m.groups()
-        return _Img(self, src, "photo" if "写真" in alt else "illustration", alt, width, height)
+        # t2hs.rb writes the raw text into alt="": a " in a caption ended the attribute
+        return _Img(self, src, "photo" if "写真" in alt else "illustration", _escape_html(alt), width, height)
 
     # front references
     def exec_frontref_command(self, command: str):
@@ -1458,8 +1513,10 @@ class _Parser:
                     continue
                 result = None
                 break
-            if isinstance(last, _ReferenceMentioned):
-                inner = last.target_string()
+            if isinstance(last, (_ReferenceMentioned, _Accent)):
+                # The note quotes an accent letter as its image tag, as it reads it with the
+                # same parser: t2hs.rb never matches the tag, and ［＃「〔ki:〕」は縦中横］ failed.
+                inner = last.target_string() if isinstance(last, _ReferenceMentioned) else str(last)
                 if inner == string:
                     sb.pop()
                     result = [last]
@@ -1776,7 +1833,7 @@ def _header_element_type(string: str) -> str | None:
         return "editor"
     if re.search("編訳$", string, re.M):
         return "henyaku"
-    if re.search("訳$", string, re.M):
+    if re.search("訳$|[ 　]やく$", string, re.M):  # 「おおくぼゆう　やく」 in picture books
         return "translator"
     return None
 
@@ -1843,7 +1900,8 @@ class _Root(_Parser):
             self.section = "head_end"
             self.process_header()
         else:
-            self.header.append(re.sub("《.*?》", "", string.replace("｜", "")))
+            # escaped like the body text (t2hs.rb writes the header lines raw)
+            self.header.append(_escape_html(re.sub("《.*?》", "", string.replace("｜", ""))))
 
     def process_person(self, string: str, info: dict) -> str:
         kind = _header_element_type(string)
@@ -2007,6 +2065,8 @@ class _Root(_Parser):
                 out.append("\r\n")
             elif indent_type and terprip:
                 out.append("<br />\r\n")
+            elif indent_type:  # nothing opened on this line (a heading): t2hs.rb wrote a stray </div>
+                out.append("\r\n")
             else:
                 out.append("</div>\r\n")
         elif tail:
