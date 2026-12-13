@@ -32,7 +32,7 @@ The pages are in Japanese. The about page ends with a short summary in English.
 - The User-Agent starts with `aozora-zim/<version>` and carries a contact: the repository URL in GitHub Actions; elsewhere `--contact`, `$AOZORA_ZIM_CONTACT`, or `CONTACT` in `src/aozora_zim/_local.py` (a file git and Docker ignore).
 - A sync stops before it fetches anything when the index changed far more than usual, or when it would download more than 500 files the mirror lacks (unless `--fresh`).
 
-A first full sync is about 20,000 requests, some 6 hours. A scheduled run (once a day at 03:23 JST, off by default) reads the indexes, fetches what is new or changed, and rechecks 1 % of the known files with conditional requests: about 180 requests and 3–4 minutes on a day without updates. Details are in [docs/incremental.md](docs/incremental.md) and [docs/publishing.md](docs/publishing.md).
+A first full sync is about 20,000 requests, some 6.5 hours (measured in December 2026). A scheduled run (once a day at 03:23 JST, off by default) reads the indexes, fetches what is new or changed, and rechecks 1 % of the known files with conditional requests: about 180 requests and 3–4 minutes on a day without updates. Details are in [docs/incremental.md](docs/incremental.md) and [docs/publishing.md](docs/publishing.md).
 
 ## Running it
 
@@ -159,7 +159,7 @@ aozora-zim は、青空文庫の作品をオフライン閲覧ソフト [Kiwix](
 - robots.txt に従います。
 - 作品のテキストは zip で取得します。Range リクエストでテキストの部分だけを受け取り、挿絵は受け取りません。
 - User-Agent は `aozora-zim/バージョン` で始まり、運用者の連絡先（GitHub Actions ではこのリポジトリの URL）を含みます。
-- 初回の全件取得は約 20,000 リクエスト、約 6 時間です。定期実行を有効にした場合は 1 日 1 回、日本時間の午前 3 時 23 分に動きます。索引を確かめて新しいものと変わったものを取得し、あわせて既知のファイルの 1% を条件付きリクエストで確かめます。更新のない日は約 180 リクエスト、3～4 分で終わります。
+- 初回の全件取得は約 20,000 リクエスト、約 6 時間半です（2026 年 12 月の実測）。定期実行を有効にした場合は 1 日 1 回、日本時間の午前 3 時 23 分に動きます。索引を確かめて新しいものと変わったものを取得し、あわせて既知のファイルの 1% を条件付きリクエストで確かめます。更新のない日は約 180 リクエスト、3～4 分で終わります。
 
 公開する ZIM には、著作権の切れた作品と、奥付で CC BY などの自由な利用を認めている作品だけを収録します。図書カードなどの書誌データは、CC BY 4.0 に従って出典を示しています。
 

@@ -859,6 +859,29 @@ def test_warichu_end_without_start():
     assert out == '本文<span class="notes">［＃割り注終わり］</span>本文<br />\r\n'
 
 
+def test_block_of_several_kinds_closed_by_its_first():
+    # how the texts close it; t2hs.rb wants the last kind (字詰め終わり) and left both divs open
+    out, warnings = body("［＃ここから２字下げ、２０字詰め］\r\n歌\r\n［＃ここで字下げ終わり］\r\n後\r\n")
+    assert warnings == []
+    assert out == ('<div class="jisage_2" style="margin-left: 2em"><div class="jizume_20" style="width: 20em">\r\n'
+                   '歌<br />\r\n</div></div>\r\n後<br />\r\n')
+
+
+def test_block_of_several_kinds_closed_by_its_last():
+    out, warnings = body("［＃ここから３字下げ、２０字詰め、罫囲み］\r\n札\r\n［＃ここで罫囲み終わり］\r\n後\r\n")
+    assert warnings == []
+    assert out == ('<div class="jisage_3" style="margin-left: 3em"><div class="jizume_20" style="width: 20em">'
+                   '<div class="keigakomi" style="border: solid 1px">\r\n札<br />\r\n</div></div></div>\r\n後<br />\r\n')
+
+
+def test_block_of_several_kinds_with_an_indent_inside():
+    out, warnings = body("［＃ここから２字下げ、罫囲み］\r\n［＃ここから１字下げ］\r\n歌\r\n［＃ここで字下げ終わり］\r\n"
+                         "［＃ここで字下げ終わり］\r\n後\r\n")
+    assert warnings == []
+    assert out == ('<div class="jisage_2" style="margin-left: 2em"><div class="keigakomi" style="border: solid 1px">\r\n'
+                   '<div class="jisage_1" style="margin-left: 1em">\r\n歌<br />\r\n</div>\r\n</div></div>\r\n後<br />\r\n')
+
+
 def test_a_note_that_mentions_warichu():
     # t2hs.rb opened a warichu for any note with 割り注 in it, and it never closed
     out, warnings = body("解説――細字の部分［＃「細字の部分」は割り注で処理］――は\r\n")

@@ -61,6 +61,10 @@ Deliberate differences from t2hs.rb:
   t2hs.rb opens a warichu for it that never closes.
 * In a hanging indent (折り返して…字下げ) a line that gets no opening <div>, such
   as a heading, gets no closing </div> either (t2hs.rb writes one).
+* A block that one note opens with several kinds (［＃ここから２字下げ、２０字詰め］)
+  closes with a note that names any of them. The texts nearly always name the
+  first (字下げ終わり); t2hs.rb accepts only the last, so the blocks stayed open
+  and nested to the end of the text.
 * A header line that ends in 「　やく」 names the translator, as 「訳」 does.
   The published pages of these picture books were corrected by hand.
 * A front reference may quote accent notation: ［＃「〔ki:〕」は縦中横］ applies to
@@ -732,6 +736,21 @@ class _Burasage:
         self.tag = tag
 
 
+class _Compound(str):
+    """The indent stack entry of a block that one note opened with several kinds.
+
+    It reads as its last kind, as t2hs.rb keeps only that one; kinds lists them all.
+    """
+
+    kinds: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, last: str, kinds: list[str]) -> _Compound:
+        entry = cls(last)
+        entry.kinds = tuple(kinds)
+        return entry
+
+
 _INDENT_NAMES = {
     "jisage": "字下げ", "chitsuki": "地付き", "keigakomi": "罫囲み", "caption": "キャプション",
     "jizume": "字詰め", "futoji": "太字", "shatai": "斜体", "sho": "小さな文字", "dai": "大きな文字",
@@ -1183,12 +1202,13 @@ class _Parser:
         self.indent_stack.clear()
 
     def explicit_close(self, type_) -> bool:
-        n = self.check_close_match(type_)
+        top = self.indent_stack[-1] if self.indent_stack else None
+        n = None if isinstance(top, _Compound) and type_ in top.kinds else self.check_close_match(type_)
         if n:
             self.error(f"{n}を閉じようとしましたが、{n}中ではありません")
             depth = None
             for i, entry in enumerate(reversed(self.indent_stack)):
-                if ("jisage" if isinstance(entry, _Burasage) else entry) == type_:
+                if ("jisage" if isinstance(entry, _Burasage) else entry) == type_ or type_ in getattr(entry, "kinds", ()):
                     depth = i
                     break
             if depth is None:
@@ -1288,10 +1308,13 @@ class _Parser:
 
     def exec_block_start_command(self, command: str):
         match = ""
+        kinds = []  # the kinds this note opens that share one entry of the indent stack
         if "字下げ" in command:
             match = self.push_block_tag(self.apply_jisage(command, block=True), match)
+            kinds += ["jisage"] if match else []
         elif re.search("(地付き|字上げ)$", command, re.M):
             match = self.push_block_tag(self.apply_chitsuki(command, True), match)
+            kinds += ["chitsuki"] if match else []
         if "見出し" in command:
             level = _midashi_level(command)
             if level is None:
@@ -1308,6 +1331,7 @@ class _Parser:
             w = re.search("([0-9]*)(?:字詰め)", _convert_japanese_number(command))[1]
             self.indent_stack.append("jizume")
             match = self.push_block_tag(_Jizume(self, w), match)
+            kinds.append("jizume")
         for word, kind, make in (("横組み", "yokogumi", _MultilineYokogumi),
                                  ("罫囲み", "keigakomi", _Keigakomi),
                                  ("キャプション", "caption", _MultilineCaption)):
@@ -1316,12 +1340,14 @@ class _Parser:
                     self.indent_stack.pop()
                 self.indent_stack.append(kind)
                 match = self.push_block_tag(make(self), match)
+                kinds.append(kind)
         for word, kind in (("太字", "futoji"), ("斜体", "shatai")):
             if word in command:
                 if match != "":
                     self.indent_stack.pop()
                 match = self.push_block_tag(_MultilineStyle(self, kind), match)
                 self.indent_stack.append(kind)
+                kinds.append(kind)
         m = re.search("(.*)段階(..)な文字", command)
         if m:
             daisho = "sho" if m[2] == "小さ" else "dai"
@@ -1333,10 +1359,16 @@ class _Parser:
                     self.indent_stack.pop()
                 match = self.push_block_tag(_FontSize(self, times, daisho), match)
                 self.indent_stack.append(daisho)
+                kinds.append(daisho)
         if match == "":
             if command == "割り注":  # an inline note written as a block (t2hs.rb: an editor note)
                 return self.apply_warichu(command)
             return self.apply_rest_notes("ここから" + command)
+        if len(kinds) > 1 and self.indent_stack and isinstance(self.indent_stack[-1], str):
+            # The texts close such a block with any of its kinds, nearly always the first
+            # (［＃ここで字下げ終わり］ after ［＃ここから２字下げ、２０字詰め］). t2hs.rb takes only
+            # the last one, so the blocks stayed open and nested to the end of the text.
+            self.indent_stack[-1] = _Compound.of(self.indent_stack[-1], kinds)
         self.tag_stack.append(match)
         return None
 
