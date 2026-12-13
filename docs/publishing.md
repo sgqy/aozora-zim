@@ -137,7 +137,7 @@ gh variable set AOZORA_SCHEDULE --body on
 ### 限制
 
 - 公开仓库 60 天没有活动时，GitHub 会停用定时工作流，并发邮件通知。在 Actions 页面重新启用，或者推送一次提交即可。
-- release 的单个附件必须小于 2 GiB。全集 ZIM 预计 300～500 MB，快照的分片和状态库都远小于这个限制。
+- release 的单个附件必须小于 2 GiB。全集 ZIM 约 409 MB，快照的分片和状态库都远小于这个限制。
 - 同一时间只有一个 update 在运行（`concurrency`）。在本机执行 `snapshot push` 前，先确认 CI 没有在运行，否则两边的快照编号会冲突。
 
 ## 样本构建
@@ -152,7 +152,25 @@ uv run aozora-zim sync --only-persons 148,1505,1569
 uv run aozora-zim build --only-persons 148,1505,1569
 ```
 
-结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），13.4 MB，其中内嵌字体 1.8 MB。构建用时约 9 秒。第一次构建或用到的字有变化时，裁剪字体另需约 20 秒，第一次还要下载 23 MB 的原字体。zimcheck 3.8.0 通过。全集约 17,600 部。按样本的压缩比粗估，全集 ZIM 在 300～500 MB 之间，以实际构建为准。
+结果是 `out/aozorabunko_ja_sample_nopic_2026-12.zim`：451 部作品（其中 19 部按 CC BY 2.1 JP 收录），4 位作家（含译者），13.4 MB，其中内嵌字体 1.8 MB。构建用时约 9 秒。第一次构建或用到的字有变化时，裁剪字体另需约 20 秒，第一次还要下载 23 MB 的原字体。zimcheck 3.8.0 通过。
+
+## 全量构建
+
+2026-12-13 用首次全量抓取的镜像构建了全集：
+
+```powershell
+uv run aozora-zim build
+```
+
+结果是 `out/aozorabunko_ja_all_nopic_2026-12.zim`，408,838,130 字节（约 409 MB）：
+
+- 17,563 部作品，其中 218 部按 CC 许可收录：CC BY 2.1 JP 167 部，CC BY 3.0 24 部，CC BY 4.0 19 部，CC BY-SA 3.0 6 部，CC BY-SA 4.0 2 部。
+- 7 部作品只在外部网站，只生成书目页。
+- 1,119 位作家。
+- 17,560 部从文本版转换，3 部用 XHTML，没有转换失败。
+- 内嵌字体 3.1 MB。
+
+构建用时约 4 分钟（253 秒）。zimcheck 3.8.0 通过，检查用时 39 秒。
 
 ## ZIM 的名字和元数据
 
