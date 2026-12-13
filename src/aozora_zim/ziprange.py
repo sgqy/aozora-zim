@@ -5,12 +5,21 @@ kilobytes of text: 8–20 MB to download for a page of words. ``read_member``
 finds the zip's central directory in a tail the caller already fetched, then
 asks only for the bytes of the text member. The mirror keeps a small zip that
 holds that member alone (``text_only_zip``).
+
+Two text zips on the site were written over an older, longer zip, and the file
+was not cut short: the old zip's last bytes, its central directory and end
+record, follow the new end record. Readers find the old end first, and its
+directory points at the old members. When the zip that ends where the file
+ends cannot be read, ``read_member`` and ``member_from_bytes`` read the zip
+that ends at each earlier end record, the last one first.
 """
 
 from __future__ import annotations
 
 import io
+import re
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple
@@ -43,6 +52,11 @@ class RangeReader(io.RawIOBase):
 
     def add(self, start: int, data: bytes) -> None:
         self._spans.append((start, data))
+
+    def cut(self, size: int) -> None:
+        """Look as if the file ended after ``size`` bytes. The spans fetched so far stay at hand."""
+        self._size = size
+        self._pos = 0
 
     def readable(self) -> bool:
         return True
@@ -95,12 +109,17 @@ class RangeReader(io.RawIOBase):
 
 
 class TextMember(NamedTuple):
-    """The text member of a zip, the requests it took, and other .txt members passed over."""
+    """The text member of a zip, the requests it took, and other .txt members passed over.
+
+    ``ends_at`` is set when the zip read ends before the file does, with the
+    bytes of an older zip after it.
+    """
 
     name: str
     data: bytes
     requests: int = 0
     others: tuple[str, ...] = ()
+    ends_at: int | None = None
 
 
 # Members that are plainly not the text.
@@ -136,27 +155,65 @@ def text_info(zf: zipfile.ZipFile) -> zipfile.ZipInfo:
     return _pick(zf)[0]
 
 
+_END_RECORD = re.compile(rb"PK\x05\x06")
+_BROKEN = (zipfile.BadZipFile, zlib.error, EOFError)  # what a zip with a wrong directory raises
+
+
+def _earlier_ends(data: bytes, start: int, size: int) -> list[int]:
+    """Where a zip would end if the file were cut after an end record before its last, the last first.
+
+    ``data`` holds the bytes of the file from ``start`` on.
+    """
+    ends = []
+    for m in _END_RECORD.finditer(data):
+        at = m.start()
+        if at + 22 <= len(data):
+            end = start + at + 22 + int.from_bytes(data[at + 20 : at + 22], "little")  # with its comment
+            if end < size and end not in ends:
+                ends.append(end)
+    return ends[::-1]
+
+
 def read_member(fetch_range: FetchRange, size: int, tail_start: int, tail: bytes) -> TextMember:
     """The text member of a remote zip of ``size`` bytes.
 
     ``tail`` is the end of the file, starting at ``tail_start``. Only the text
     member's own bytes are fetched, in one request; zipfile checks its CRC-32.
+    An earlier zip is looked for in the tail only.
     """
     reader = RangeReader(fetch_range, size)
     reader.add(tail_start, tail)
-    with zipfile.ZipFile(reader) as zf:
-        info, others = _pick(zf)
-        name_len = len(info.orig_filename.encode("utf-8"))
-        reader.prefetch(info.header_offset, info.header_offset + 30 + name_len + SLACK + info.compress_size)
-        data = zf.read(info)
-    return TextMember(info.filename, data, reader.requests, others)
+    failure: Exception | None = None
+    for end in [size, *_earlier_ends(tail, tail_start, size)]:
+        reader.cut(end)
+        try:
+            with zipfile.ZipFile(reader) as zf:
+                info, others = _pick(zf)
+                name_len = len(info.orig_filename.encode("utf-8"))
+                reader.prefetch(info.header_offset, info.header_offset + 30 + name_len + SLACK + info.compress_size)
+                data = zf.read(info)
+        except _BROKEN as exc:
+            failure = failure or exc
+            continue
+        return TextMember(info.filename, data, reader.requests, others, None if end == size else end)
+    assert failure is not None
+    raise failure
 
 
 def member_from_bytes(raw: bytes) -> TextMember:
     """The text member of a zip that is already in memory."""
-    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-        info, others = _pick(zf)
-        return TextMember(info.filename, zf.read(info), 0, others)
+    failure: Exception | None = None
+    for end in [len(raw), *_earlier_ends(raw, 0, len(raw))]:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw[:end])) as zf:
+                info, others = _pick(zf)
+                data = zf.read(info)
+        except _BROKEN as exc:
+            failure = failure or exc
+            continue
+        return TextMember(info.filename, data, 0, others, None if end == len(raw) else end)
+    assert failure is not None
+    raise failure
 
 
 def text_only_zip(name: str, data: bytes) -> bytes:

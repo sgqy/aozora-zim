@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import random
 import zipfile
 from dataclasses import replace
 
@@ -57,6 +58,26 @@ def test_the_largest_txt_member_outside_resource_forks_is_read():
     member = ziprange.member_from_bytes(raw)
     assert (member.name, member.data, member.others) == ("peter/peter.txt", TEXT * 10, ("readme.txt",))
     assert read_text_file(raw) == TEXT * 10
+
+
+def kana_text(lines: int, seed: int) -> bytes:
+    """A text that does not compress to almost nothing."""
+    rng = random.Random(seed)
+    body = ("".join(rng.choice("あいうえおかきくけこさしすせそ") for _ in range(40)) for _ in range(lines))
+    return ("作品名\r\n作者名\r\n\r\n" + "\r\n".join(body) + "\r\n").encode("cp932")
+
+
+def test_a_zip_written_over_a_longer_one_is_read_to_its_own_end():
+    # 50710 on the site: a new zip written over an older, longer one, and the file not cut short
+    new_text, old_text = kana_text(50, 1), kana_text(80, 2)
+    new, old = make_zip(("alice.txt", new_text)), make_zip(("alice.txt", old_text))
+    raw = new + old[len(new):]
+    with pytest.raises(zipfile.BadZipFile, match="CRC"):  # the old directory, still whole, is found first
+        zipfile.ZipFile(io.BytesIO(raw)).read("alice.txt")
+    member = ziprange.member_from_bytes(raw)
+    assert (member.data, member.ends_at) == (new_text, len(new))
+    assert read_text_file(raw) == new_text
+    assert ziprange.member_from_bytes(new).ends_at is None
 
 
 def test_a_text_member_without_txt_in_its_name():

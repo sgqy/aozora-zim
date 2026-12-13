@@ -6,6 +6,7 @@ import random
 import zipfile
 
 import httpx
+import pytest
 
 from aozora_zim import aozoratext
 from aozora_zim.fetcher import PoliteClient
@@ -114,6 +115,25 @@ def test_small_zip_and_servers_without_ranges_arrive_whole(tmp_path):
         assert mirrored_members(s) == ["peter.txt"]
         s.state.close()
         s.client.close()
+
+
+def test_a_zip_written_over_a_longer_one_is_read_to_its_own_end(tmp_path):
+    # 58100 on the site: the old zip's end record survives and points into the new zip's directory
+    rng = random.Random(3)
+    longer = TEXT + "".join(rng.choice("あいうえおかきくけこさしすせそ") for _ in range(60)).encode("cp932")
+    new, old = picture_book_zip(), picture_book_zip(longer)
+    raw = new + old[len(new):]
+    with pytest.raises(zipfile.BadZipFile, match="central directory"):
+        zipfile.ZipFile(io.BytesIO(raw))
+    server = RangeServer(raw)
+    s = syncer(tmp_path, server)
+    status, body, changed, _ = s.get_textzip(URL, work_id=12345)
+    assert (status, changed) == (200, True)
+    assert aozoratext.read_text_file(body) == TEXT
+    assert len(server.log) == 2  # the tail, then the text member
+    assert s.events["overwritten_zip"] == 1
+    s.state.close()
+    s.client.close()
 
 
 def test_file_changing_between_requests_falls_back_to_the_new_whole_file(tmp_path):

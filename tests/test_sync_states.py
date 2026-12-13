@@ -182,6 +182,13 @@ def test_a_page_that_is_not_the_work_does_not_replace_it(tmp_path):
     assert row(tmp_path, OLD_BASE + work_path(1)[1:])["failures"] == 1
 
 
+def test_a_page_from_1999_without_an_html_tag_is_a_page():
+    page = ('<HEAD>\r\n  <META NAME="GENERATOR" CONTENT="Adobe PageMill 3.0J Mac">\r\n'
+            '  <TITLE>作品名</TITLE>\r\n</HEAD>\r\n<BODY BGCOLOR="#FFFFFF">\r\n').encode("cp932")
+    assert sync.looks_like_work(page, None) is None
+    assert sync.looks_like_work(b"\x89PNG\r\n\x1a\n", None) is not None
+
+
 def test_a_large_download_needs_fresh_once(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "BULK_LIMIT", 2)
     site = FakeSite([1, 2, 3])

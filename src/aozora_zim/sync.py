@@ -121,8 +121,13 @@ def parse_index(body: bytes | None) -> Catalog:
 
 
 def looks_like_html(body: bytes, mirrored: bytes | None) -> str | None:
-    """Why ``body`` cannot be a page of the site, or None."""
-    return None if re.search(rb"<html", body[:4096], re.I) else "no <html> near the start"
+    """Why ``body`` cannot be a page of the site, or None.
+
+    Some pages made in 1999 have no <html> tag and start at <HEAD>.
+    """
+    if re.search(rb"<(?:html|head|title|body)[\s>]", body[:4096], re.I):
+        return None
+    return "no <html>, <head> or <body> near the start"
 
 
 def looks_like_work(body: bytes, mirrored: bytes | None) -> str | None:
@@ -386,6 +391,9 @@ class Syncer:
         if member.others:  # the site is made by hand: say which member was taken
             self.event("warn", "several_texts_in_zip", work_id=fields.get("work_id"), url=url,
                        detail={"read": name, "others": list(member.others)})
+        if member.ends_at is not None:  # written over a longer zip: the text came from the zip that ends first
+            self.event("warn", "overwritten_zip", work_id=fields.get("work_id"), url=url,
+                       detail={"zip_ends_at": member.ends_at, "file_size": size})
 
         sha = hashlib.sha256(text).hexdigest()
         changed = not (prev and prev["sha256"] == sha)
