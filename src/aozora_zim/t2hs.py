@@ -22,7 +22,9 @@ as in the pages made since 2019, for its https form).
 Where the published files show nothing, t2hs.rb decides (for example the
 "//" in the image path of a 「ワ゛」 note).
 
-Deliberate differences from t2hs.rb:
+Deliberate differences from t2hs.rb. What they say t2hs.rb does is read from
+its code, or is what this port did before the change; t2hs.rb itself has not
+been run on these texts:
 
 * t2hs.rb stops at an error (a note crossing a line end, a block still open at
   the colophon, a wrong closing note, two rubies on one word, an undefined
@@ -72,8 +74,20 @@ Deliberate differences from t2hs.rb:
   closes with a note that names any of them. The texts nearly always name the
   first (字下げ終わり); t2hs.rb accepts only the last, so the blocks stayed open
   and nested to the end of the text.
-* A header line that ends in 「　やく」 names the translator, as 「訳」 does.
-  The published pages of these picture books were corrected by hand.
+* More header lines name a translator or an editor than in t2hs.rb. A
+  translator: lines that end in 「　やく」, 訳註 or 訳注, that have Latin letters
+  after 訳 and a space (石波杏訳　Kyo Ishinami), or that start with "Translated
+  by " or "Retold by ". An editor: lines that end in 編纂 or 校注. The published
+  pages of most of these texts name them so too.
+* In a header of four lines whose last line names no translator or editor, the
+  third line follows the subtitle of the second, as a second subtitle or as the
+  original title. t2hs.rb writes it over the subtitle (16 texts lost a line).
+* A header of five lines that ends in two translators or editors (海野十三訳,
+  大久保ゆう改訳) gives the author and both people their own classes. t2hs.rb
+  takes the author for the subtitle and the first translator for the author.
+* A line of dashes ends the header when no blank line comes first (one text
+  from 1999 puts its legend right after the header). t2hs.rb reads the legend
+  into the header, and a header of 12 lines keeps only its title.
 * A front reference may quote accent notation: ［＃「〔ki:〕」は縦中横］ applies to
   the letters made from 〔ki:〕. t2hs.rb cannot match them and leaves the note.
 * The header lines and the alt text of illustrations are escaped like the body
@@ -891,6 +905,11 @@ class _Stream:
             return None
         end = next((i for i in range(start + 1, len(rest)) if re.fullmatch("-+", rest[i])), None)
         return start, end
+
+    def dash_line_ahead(self) -> int | None:
+        """How many lines after the current one the next line of dashes is, or None."""
+        rest = ([] if self.eof else [self.cur[self.pos:]]) + self.lines[self.next:]
+        return next((i for i, s in enumerate(rest) if re.fullmatch("-+", s)), None)
 
 
 class _Context:
@@ -1865,6 +1884,8 @@ def _gaiji_row(k: str, v: str) -> str:
 
 
 def _header_element_type(string: str) -> str | None:
+    if string.startswith(("Translated by ", "Retold by ")):  # the English translations
+        return "translator"
     original = True
     for ch in string:
         code = _sjis_hex(ch)
@@ -1878,6 +1899,10 @@ def _header_element_type(string: str) -> str | None:
     if re.search("編訳$", string, re.M):
         return "henyaku"
     if re.search("訳$|[ 　]やく$", string, re.M):  # 「おおくぼゆう　やく」 in picture books
+        return "translator"
+    if re.search("(?:編纂|校注)$", string, re.M):  # 「鈴木行三校訂・編纂」「鵜月洋校注」
+        return "editor"
+    if re.search("訳[註注]$|訳[ 　]+[A-Za-z]", string, re.M):  # 「箭内亙訳註」「石波杏訳　Kyo Ishinami」
         return "translator"
     return None
 
@@ -1943,6 +1968,16 @@ class _Root(_Parser):
         if string == "":  # an empty line ends the header
             self.section = "head_end"
             self.process_header()
+        elif self.header and re.fullmatch("-+", string):
+            # no empty line before the legend: the line of dashes ends the header
+            self.warn("ヘッダーの後に空行がありません")
+            self.process_header()
+            end = self.stream.dash_line_ahead()
+            if end is not None and end <= LEGEND_MAX:
+                self.section = "chuuki_in"
+            else:
+                self.section = "body"
+                self.out.append(f"<br />\r\n{string}<br />\r\n")
         else:
             # escaped like the body text (t2hs.rb writes the header lines raw)
             self.header.append(_escape_html(re.sub("《.*?》", "", string.replace("｜", ""))))
@@ -1957,8 +1992,9 @@ class _Root(_Parser):
     def process_header(self) -> None:
         h = self.header
         info: dict[str, str | None] = {"title": h[0] if h else None}
-        extra_author = None
+        extra: dict[str, list[tuple[str, str]]] = {}  # lines t2hs.rb has no slot for: (class, text) after an attr
         n = len(h)
+        people = ("editor", "translator", "henyaku")
         if n == 2:
             self.process_person(h[1], info)
         elif n == 3:
@@ -1975,9 +2011,23 @@ class _Root(_Parser):
             else:
                 info["subtitle"] = h[1]
             if self.process_person(h[3], info) == "author":
-                info["subtitle"] = h[2]
+                if "subtitle" not in info:
+                    info["subtitle"] = h[2]
+                else:  # t2hs.rb wrote the third line over the second: keep both
+                    kind = "original_title" if _header_element_type(h[2]) == "original" else "subtitle"
+                    extra["subtitle"] = [(kind, h[2])]
             else:
                 info["author"] = h[2]
+        elif n == 5 and _header_element_type(h[3]) in people and _header_element_type(h[4]) in people:
+            # two people after the author (「海野十三訳」「大久保ゆう改訳」)
+            info["original_title" if _header_element_type(h[1]) == "original" else "subtitle"] = h[1]
+            info["author"] = h[2]
+            self.process_person(h[3], info)
+            kind = _header_element_type(h[4])
+            if kind in info:
+                extra[kind] = [("editor-translator" if kind == "henyaku" else kind, h[4])]
+            else:
+                info[kind] = h[4]
         elif n in (5, 6):
             info["original_title"] = h[1]
             info["subtitle"] = h[2]
@@ -1987,13 +2037,16 @@ class _Root(_Parser):
             if self.process_person(h[n - 1], info) == "author":
                 # t2hs.rb stops; keep the first author and list the second after it
                 self.error("parser encounted author twice")
-                info["author"], extra_author = h[n - 2], h[n - 1]
+                info["author"] = h[n - 2]
+                extra["author"] = [("author", h[n - 1])]
 
-        title = "<title>" + _s(info.get("author"))
+        title = "<title>" + _s(info.get("author")) + "".join(" " + t for _, t in extra.get("author", []))
         for attr in ("translator", "editor", "henyaku", "title", "original_title", "subtitle", "original_subtitle"):
             found = info.get(attr)
             if found is not None:
                 title = title + " " + found if found != "" else found
+            for _, text in extra.get(attr, []):
+                title += " " + text
         title += "</title>"
 
         out = self.out
@@ -2005,8 +2058,8 @@ class _Root(_Parser):
             found = info.get(attr)
             if found is not None:
                 out.append(f'<h2 class="{cls or attr}">{found}</h2>\r\n')
-            if attr == "author" and extra_author is not None:
-                out.append(f'<h2 class="author">{extra_author}</h2>\r\n')
+            for kind, text in extra.get(attr, []):
+                out.append(f'<h2 class="{kind}">{text}</h2>\r\n')
         out.append('<br />\r\n<br />\r\n</div>\r\n<div id="contents" style="display:none"></div><div class="main_text">')
 
     def judge_chuuki(self) -> None:

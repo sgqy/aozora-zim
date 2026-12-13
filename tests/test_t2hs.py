@@ -952,6 +952,45 @@ def test_translator_in_kana():
             '<h2 class="translator">おおくぼゆう　やく</h2>') in res.xhtml
 
 
+def h2s(xhtml: str) -> list[tuple[str, str]]:
+    import re
+    return re.findall(r'<h2 class="([a-z_-]+)">(.*?)</h2>', xhtml)
+
+
+@pytest.mark.parametrize("person, kind", [
+    ("箭内亙訳註", "translator"), ("石波杏訳　Kyo Ishinami", "translator"), ("Translated by OKUBO Yu", "translator"),
+    ("Retold by OKUBO Yu", "translator"), ("鈴木行三校訂・編纂", "editor"), ("鵜月洋校注", "editor"),
+])
+def test_more_ways_to_name_translators_and_editors(person, kind):
+    res = to_xhtml(f"題名\r\n副題\r\n作者名\r\n{person}\r\n\r\n本文\r\n" + COLOPHON)
+    assert h2s(res.xhtml) == [("subtitle", "副題"), ("author", "作者名"), (kind, person)]
+
+
+def test_no_header_line_is_lost():
+    # four lines that end in an author: t2hs.rb wrote the third over the second
+    res = to_xhtml("題名\r\n――副題その一――\r\n副題その二\r\n作者名\r\n\r\n本文\r\n" + COLOPHON)
+    assert h2s(res.xhtml) == [("subtitle", "――副題その一――"), ("subtitle", "副題その二"), ("author", "作者名")]
+    res = to_xhtml("題名\r\n訳者の言葉\r\nWALDEN\r\n作者名\r\n\r\n本文\r\n" + COLOPHON)
+    assert h2s(res.xhtml) == [("subtitle", "訳者の言葉"), ("original_title", "WALDEN"), ("author", "作者名")]
+
+
+def test_two_people_after_the_author():
+    res = to_xhtml("まだらのひも\r\nTHE SPECKLED BAND\r\nアーサー・コナン・ドイル\r\n海野十三訳\r\n大久保ゆう改訳\r\n\r\n"
+                   "本文\r\n" + COLOPHON)
+    assert h2s(res.xhtml) == [("original_title", "THE SPECKLED BAND"), ("author", "アーサー・コナン・ドイル"),
+                              ("translator", "海野十三訳"), ("translator", "大久保ゆう改訳")]
+    assert "<title>アーサー・コナン・ドイル 海野十三訳 大久保ゆう改訳 まだらのひも THE SPECKLED BAND</title>" in res.xhtml
+
+
+def test_a_legend_right_after_the_header():
+    # 658: no empty line between the header and the legend
+    res = to_xhtml("小熊秀雄全集\r\n詩集２\r\n小熊秀雄\r\n-------\r\n［表記について］\r\n●ルビの説明\r\n-------\r\n"
+                   "●目次\r\n" + COLOPHON)
+    assert h2s(res.xhtml) == [("subtitle", "詩集２"), ("author", "小熊秀雄")]
+    assert "●ルビの説明" not in res.xhtml and '<div class="main_text">●目次<br />' in res.xhtml
+    assert res.warnings == ["警告(4行目):ヘッダーの後に空行がありません"]
+
+
 def test_header_and_caption_are_escaped():
     res = to_xhtml('題名\r\nTHE "BOOK"\r\nA & B\r\n\r\n'
                    '［＃「Fig 1 from "X"」のキャプション付きの図（fig1_1.png、横10×縦20）入る］\r\n' + COLOPHON)

@@ -129,6 +129,23 @@ def test_the_text_is_read_even_where_there_is_an_xhtml(tmp_path, monkeypatch, ti
     assert "99998_ruby_1.zip" in page  # この版について names the file the page was made from
 
 
+def test_a_text_file_that_holds_another_work_gives_way_to_the_xhtml(tmp_path):
+    # 52731 on the site: its text file holds the text of 52743; its XHTML file and the index agree
+    text = tmp_path / "45630_ruby_1.zip"
+    text.write_bytes(text_zip())
+    xhtml_url = f"{OLD_BASE}cards/000081/files/45630_23908.html"
+    files = [("textzip", str(text), TEXT_URL), ("xhtml", str(FIXTURES / "45630_23908.html"), xhtml_url)]
+    build_module._init_worker({"listed": set(), "persons": set(), "by_file": {},
+                               "headings": {45630: ("〔雨ニモマケズ〕", "")}})
+    wid, kind, conv, error = build_module._convert((45630, files))
+    assert kind == "xhtml" and conv is not None and "雨ニモマケズ" in conv.plain
+    assert error == "textzip: holds another work: its header says てすとの話／, the index 〔雨ニモマケズ〕／"
+    build_module._init_worker({"headings": {45630: ("てすとの話", "")}})  # the text agrees with the index
+    assert build_module._convert((45630, files))[1:4:2] == ("textzip", None)
+    build_module._init_worker({"headings": {45630: ("別の題名", "")}})  # neither agrees: the text stays
+    assert build_module._convert((45630, files))[1] == "textzip"
+
+
 def test_a_file_that_does_not_convert_gives_way_to_the_next(tmp_path):
     broken = tmp_path / "99999_ruby_1.zip"
     broken.write_bytes(b"PK\x03\x04 cut short")

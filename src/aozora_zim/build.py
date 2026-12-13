@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import hashlib
+import html
 import json
 import multiprocessing
 import os
@@ -12,6 +13,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
@@ -34,7 +36,7 @@ from .catalog import (
     parse_person_page,
 )
 from .config import AOZORA_HOSTS, OLD_BASE, PERSON_PATH
-from .convert import Converted, convert_work_html
+from .convert import Converted, convert_work_html, decode
 from .icon import illustration
 from .mirror import Mirror
 from .state import State
@@ -153,18 +155,72 @@ def _resolve(url: str) -> str | None:
 
 Job = tuple[int, list[tuple[str, str, str]]]  # work ID, and (kind, path, URL) of each file in the mirror, best first
 
+_HEADING = re.compile(r'<(h1|h2|p) class="(title|subtitle)">(.*?)</\1>', re.S)
+ANOTHER_WORK = 0.1  # bodies sharing fewer of their 4-grams than this are two different works
+
+
+def plain_heading(s: str) -> str:
+    """A title or subtitle as plain text, to compare: no readings, tags or spaces, NFKC."""
+    s = re.sub(r"(?s)<rt>.*?</rt>|<rp>.*?</rp>", "", s)
+    s = re.sub(r'<img[^>]*?alt="([^"]*)"[^>]*>', r"\1", s)
+    s = html.unescape(re.sub(r"<[^>]+>", "", s))
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s))
+
+
+def _heading(page: str) -> tuple[str, str]:
+    found: dict[str, str] = {}
+    end = page.find('class="main_text"')
+    for _, cls, body in _HEADING.findall(page[: end if end >= 0 else 20000]):
+        found.setdefault(cls, plain_heading(body))
+    return found.get("title", ""), found.get("subtitle", "")
+
+
+def _shingles(text: str) -> set[str]:
+    text = re.sub(r"\s+", "", text)
+    return {text[i : i + 4] for i in range(len(text) - 3)}
+
+
+def _another_work(conv: Converted, path: str, url: str, index: tuple[str, str]) -> tuple[Converted, str] | None:
+    """The XHTML page and the reason, when the text file holds another work and the XHTML file this one.
+
+    The site has both kinds of mix-up: the XHTML file of 44764 holds another work, and the text file of
+    52731 holds the text of 52743. The text stays unless its title or subtitle differs from the index, the
+    XHTML's match the index, and the two bodies share almost nothing.
+    """
+    ours = _heading(conv.head_html)
+    raw = Path(path).read_bytes()
+    page, _, _ = decode(raw[:65536])
+    theirs = _heading(page)
+    if ours == index or theirs != index:
+        return None
+    official = convert_work_html(raw, url, _resolve)
+    a, b = _shingles(conv.plain), _shingles(official.plain)
+    if not a or not b or len(a & b) / len(a | b) >= ANOTHER_WORK:
+        return None
+    return official, f"textzip: holds another work: its header says {'／'.join(ours)}, the index {'／'.join(index)}"
+
 
 def _convert(job: Job) -> tuple[int, str | None, Converted | None, str | None]:
-    """The work read from the first of its files that converts: (work ID, kind, result, errors on the way)."""
+    """The work read from the first of its files that converts, unless that is a text file that holds
+    another work (see _another_work): (work ID, kind, result, errors and reasons on the way)."""
     wid, files = job
     errors = []
-    for kind, path, url in files:
+    for i, (kind, path, url) in enumerate(files):
         try:
             raw = Path(path).read_bytes()
             conv = convert_text_zip(raw, url, _resolve) if kind == "textzip" else convert_work_html(raw, url, _resolve)
         except Exception as exc:  # report, then try the next file
             errors.append(f"{kind}: {type(exc).__name__}: {exc}")
             continue
+        index = _CTX.get("headings", {}).get(wid)
+        later = [(p, u) for k, p, u in files[i + 1 :] if k == "xhtml"]
+        if kind == "textzip" and index and later:
+            try:
+                swapped = _another_work(conv, *later[0], index)
+            except Exception:  # the XHTML does not convert: keep the text
+                swapped = None
+            if swapped:
+                return wid, "xhtml", swapped[0], "; ".join([*errors, swapped[1]])
         return wid, kind, conv, "; ".join(errors) or None
     return wid, None, None, "; ".join(errors) or "no file"
 
@@ -276,12 +332,13 @@ def build(opts: BuildOptions) -> dict[str, Any]:
     # 2. write -------------------------------------------------------------------
     stats: Counter[str] = Counter()
     failures: list[tuple[int, str]] = []
-    fallbacks: list[tuple[int, str]] = []  # works read from a later file because an earlier one failed
+    fallbacks: list[tuple[int, str]] = []  # works read from a later file: an earlier one failed or holds another work
     read_from: Counter[str] = Counter()  # the kind of file each page was made from
     colophon_mismatch: list[int] = []
     worker_ctx = {
         "listed": set(site.listed),
         "persons": set(persons),
+        "headings": {wid: (plain_heading(w.title), plain_heading(w.subtitle or "")) for wid, w in included.items()},
         "by_file": {
             ref.basename: w.id for w in site.listed.values() for ref in (w.html, w.text) if ref.on_aozora and ref.basename
         },
