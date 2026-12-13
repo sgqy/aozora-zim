@@ -81,7 +81,7 @@ def test_large_zip_sends_only_the_text(tmp_path):
         # text stored last sits inside the 64 KiB tail; stored first, it takes one more request
         assert len(server.log) == (2 if text_first else 1) and server.log[0] == "bytes=-65536"
         assert s.client.bytes < len(server.body) // 4
-        assert aozoratext.read_text_zip(body) == TEXT
+        assert aozoratext.read_text_file(body) == TEXT
         assert mirrored_members(s) == ["peter.txt"]
         row = s.state.resource(URL)
         assert row["sha256"] == hashlib.sha256(TEXT).hexdigest()
@@ -97,7 +97,7 @@ def test_unchanged_zip_costs_one_conditional_request(tmp_path):
     server.log.clear()
     status, body, changed, _ = s.get_textzip(URL)
     assert (status, changed, len(server.log)) == (304, False, 1)
-    assert aozoratext.read_text_zip(body) == TEXT
+    assert aozoratext.read_text_file(body) == TEXT
     server.set(picture_book_zip(TEXT.replace("むかし".encode("cp932"), "昔".encode("cp932"))))
     status, _, changed, _ = s.get_textzip(URL)
     assert (status, changed) == (200, True)
@@ -131,7 +131,7 @@ def test_file_changing_between_requests_falls_back_to_the_new_whole_file(tmp_pat
     s.client = PoliteClient("test", min_interval=0, transport=without_robots(handler))
     status, body, _, _ = s.get_textzip(URL)
     assert status == 200 and server.log[1].startswith("bytes=")  # If-Range did not match: 200
-    assert aozoratext.read_text_zip(body).endswith("（改訂）".encode("cp932"))
+    assert aozoratext.read_text_file(body).endswith("（改訂）".encode("cp932"))
     assert s.state.resource(URL)["etag"] == server.etag
     s.state.close()
     s.client.close()

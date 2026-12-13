@@ -131,13 +131,16 @@ def test_the_text_is_read_even_where_there_is_an_xhtml(tmp_path, monkeypatch, ti
 
 def test_a_file_that_does_not_convert_gives_way_to_the_next(tmp_path):
     broken = tmp_path / "99999_ruby_1.zip"
-    broken.write_bytes(b"not a zip")
+    broken.write_bytes(b"PK\x03\x04 cut short")
     xhtml_url = f"{OLD_BASE}cards/000081/files/45630_23908.html"
     build_module._init_worker({"listed": set(), "persons": set(), "by_file": {}})
     wid, kind, conv, error = build_module._convert(
         (45630, [("textzip", str(broken), TEXT_URL), ("xhtml", str(FIXTURES / "45630_23908.html"), xhtml_url)]))
     assert (wid, kind) == (45630, "xhtml")
     assert conv is not None and "雨ニモマケズ" in conv.plain
-    assert error is not None and error.startswith("textzip: BadZipFile")
+    assert error is not None and error.startswith("textzip: UnreadableText: zip: ")
     _, kind, conv, error = build_module._convert((45630, [("textzip", str(broken), TEXT_URL)]))
     assert kind is None and conv is None and error.startswith("textzip: ")
+    broken.write_bytes(b"not a zip, nor a text")  # no line break: not read as a bare text either
+    _, kind, _, error = build_module._convert((45630, [("textzip", str(broken), TEXT_URL)]))
+    assert kind is None and error == "textzip: UnreadableText: not a text file"

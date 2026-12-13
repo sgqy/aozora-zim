@@ -35,8 +35,9 @@ Deliberate differences from t2hs.rb:
   open inline notes are closed at the line end, open blocks are closed before
   the colophon, a note that cannot be applied is kept as an editor note, an
   unclosed bracket is kept as text, a second author gets its own <h2>.
-* LF line ends are accepted, as is a last line without a line end (t2hs.rb
-  wants CR+LF everywhere; the last case is reported).
+* LF and CR line ends are accepted, as is a last line without a line end
+  (t2hs.rb wants CR+LF everywhere; the last case is reported). One text in the
+  library ends its lines in CR alone, and 116 have a stray LF somewhere.
 * Characters are classed (for the automatic ruby base and the warnings) by
   their Shift_JIS codes, found by encoding with cp932: the same ranges as the
   regular expressions of t2hs.rb on Shift_JIS text. A character that cp932
@@ -61,6 +62,12 @@ Deliberate differences from t2hs.rb:
   t2hs.rb opens a warichu for it that never closes.
 * In a hanging indent (折り返して…字下げ) a line that gets no opening <div>, such
   as a heading, gets no closing </div> either (t2hs.rb writes one).
+* A legend block must close within 100 lines (the longest in the library has
+  29). Otherwise its first line of dashes is read as body text: one text from
+  1999 uses such lines to divide its sections, and t2hs.rb skips the 1,124
+  lines up to the second one. After the header's blank line, more blank lines
+  lead to the body unless a legend follows them, as in lib/aozora2html.rb;
+  t2hs.rb skips to the second line of dashes (900 lines of another text).
 * A block that one note opens with several kinds (［＃ここから２字下げ、２０字詰め］)
   closes with a note that names any of them. The texts nearly always name the
   first (字下げ終わり); t2hs.rb accepts only the last, so the blocks stayed open
@@ -93,14 +100,13 @@ class Result:
 
 
 def to_xhtml(text: str) -> Result:
-    """Convert a decoded Aozora Bunko text (CRLF or LF line ends) to t2hs.rb's XHTML."""
+    """Convert a decoded Aozora Bunko text (CRLF, LF or CR line ends) to t2hs.rb's XHTML."""
     ctx = _Context()
-    lines = text.split("\n")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines[-1] == "":
         lines.pop()
     elif text:
         ctx.warnings.append(f"エラー({len(lines)}行目):改行コードを、「CR+LF」にあらためてください")
-    lines = [s[:-1] if s.endswith("\r") else s for s in lines]
     root = _Root(_Stream(lines), ctx)
     root.process()
     return Result("".join(root.out), ctx.warnings)
@@ -824,6 +830,10 @@ class _EOF:
 EOF = _EOF()
 
 
+# The longest legend block in the library has 29 lines; a longer one is not a legend.
+LEGEND_MAX = 100
+
+
 class _Stream:
     """Jstream of t2hs.rb: characters of one line at a time, then "\\r\\n"."""
 
@@ -869,16 +879,18 @@ class _Stream:
         i = self.pos + pos
         return self.cur[i] if i < len(self.cur) else "\r\n"
 
-    def dash_lines_ahead(self, enough: int = 2) -> int:
-        """How many lines of dashes are left, the current one included (counts up to enough)."""
-        n = 0
-        rest = [] if self.eof else [self.cur[self.pos:]]
-        for s in rest + self.lines[self.next:]:
-            if re.search("^-+$", s, re.M):
-                n += 1
-                if n >= enough:
-                    break
-        return n
+    def legend_span(self) -> tuple[int, int | None] | None:
+        """Where a legend block starts and ends, in lines from the current one.
+
+        None if the first line that is not blank is not a line of dashes; the end
+        is None if no later line of dashes closes the block.
+        """
+        rest = ([] if self.eof else [self.cur[self.pos:]]) + self.lines[self.next:]
+        start = next((i for i, s in enumerate(rest) if s != ""), None)
+        if start is None or not re.fullmatch("-+", rest[start]):
+            return None
+        end = next((i for i in range(start + 1, len(rest)) if re.fullmatch("-+", rest[i])), None)
+        return start, end
 
 
 class _Context:
@@ -2006,16 +2018,21 @@ class _Root(_Parser):
                 i += 1
                 continue
             if c == "\r\n":
-                if self.stream.dash_lines_ahead() >= 2:
+                span = self.stream.legend_span()
+                if span and span[1] is not None and span[1] - span[0] <= LEGEND_MAX:
                     if i == 0:
                         self.warn("ヘッダーの後の空行から、二つ目の区切り線までを読み飛ばします", self.stream.line + 1)
                     self.section = "chuuki"
                     return
-                # t2hs.rb reads to the end of the file and crashes: read it as the body
-                if i == 0:
+                # t2hs.rb skips to the second line of dashes, or reads to the end
+                # of the file and crashes: read the lines as the body
+                if span is None:
                     self.error("ヘッダーの後に空行が続き、区切り線がありません", self.stream.line + 1)
-                else:
+                elif span[1] is None:
                     self.error("記号の説明を閉じる区切り線がありません", self.stream.line + 1)
+                else:
+                    self.warn(f"記号の説明を閉じる区切り線が{LEGEND_MAX}行以内にないので、区切り線を本文として読みます",
+                              self.stream.line + 1)
             self.section = "body"
             self.out.append("<br />\r\n")
             return

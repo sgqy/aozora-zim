@@ -683,6 +683,14 @@ def test_colophon_links_the_https_home_too():
             in res.xhtml)
 
 
+def test_cr_line_ends():
+    # one text in the library ends its lines in CR alone (old Mac files)
+    lf = to_xhtml(HEADER.replace("\r\n", "\n") + "一行目\n二行目\n" + COLOPHON.replace("\r\n", "\n"))
+    cr = to_xhtml(HEADER.replace("\r\n", "\r") + "一行目\r二行目\r" + COLOPHON.replace("\r\n", "\r"))
+    assert cr.xhtml == lf.xhtml
+    assert "一行目<br />\r\n二行目<br />\r\n" in cr.xhtml
+
+
 def test_missing_last_line_end():
     res = to_xhtml(HEADER + "本文\r\n" + "底本：「作品集」出版社")
     assert res.warnings == ["エラー(5行目):改行コードを、「CR+LF」にあらためてください"]
@@ -708,6 +716,31 @@ def test_legend_without_closing_line():
     res = to_xhtml(HEADER + "-----\r\n【テキスト中に現れる記号について】\r\n本文\r\n" + COLOPHON)
     assert res.warnings == ["エラー(4行目):記号の説明を閉じる区切り線がありません"]
     assert '<div class="main_text"><br />\r\n-----<br />\r\n' in res.xhtml
+
+
+def test_dash_lines_that_divide_sections():
+    # a text from 1999 divides its sections with lines of dashes, the first right
+    # after the header; t2hs.rb skips everything up to the second one
+    sections = "".join(f"第{n}節<br />\r\n" for n in range(1, 120))
+    res = to_xhtml(HEADER + "-----\r\n" + sections.replace("<br />", "") + "-----\r\n後記\r\n" + COLOPHON)
+    assert res.warnings == ["警告(4行目):記号の説明を閉じる区切り線が100行以内にないので、区切り線を本文として読みます"]
+    assert '<div class="main_text"><br />\r\n-----<br />\r\n第1節<br />\r\n' in res.xhtml
+    assert "第119節<br />\r\n-----<br />\r\n後記<br />\r\n" in res.xhtml
+
+
+def test_blank_lines_after_header_then_body():
+    # another text from 1999: two blank lines after the header, dashes far below
+    res = to_xhtml(HEADER + "\r\n本文\r\n-----\r\n中\r\n-----\r\n後\r\n" + COLOPHON)
+    assert res.warnings == ["エラー(4行目):ヘッダーの後に空行が続き、区切り線がありません"]
+    assert "本文<br />\r\n-----<br />\r\n中<br />\r\n-----<br />\r\n後<br />\r\n" in res.xhtml
+
+
+def test_blank_lines_after_header_then_legend():
+    legend = "-----\r\n《》：ルビ\r\n-----\r\n"
+    res = to_xhtml(HEADER + "\r\n" + legend + "\r\n本文\r\n" + COLOPHON)
+    assert res.warnings == ["警告(4行目):ヘッダーの後の空行から、二つ目の区切り線までを読み飛ばします"]
+    assert "ルビ" not in res.xhtml
+    assert "本文<br />\r\n" in res.xhtml
 
 
 def test_jisage_lines():

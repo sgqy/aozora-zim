@@ -12,7 +12,8 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import Callable
-from typing import Any
+from pathlib import PurePosixPath
+from typing import Any, NamedTuple
 
 TAIL = 64 * 1024  # the first request asks for this many bytes from the end of the file
 MIN_FETCH = 16 * 1024  # smallest range asked for when zipfile reads past what is at hand
@@ -93,16 +94,50 @@ class RangeReader(io.RawIOBase):
         return len(data)
 
 
+class TextMember(NamedTuple):
+    """The text member of a zip, the requests it took, and other .txt members passed over."""
+
+    name: str
+    data: bytes
+    requests: int = 0
+    others: tuple[str, ...] = ()
+
+
+# Members that are plainly not the text.
+_NOT_TEXT = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".html", ".htm", ".css", ".js", ".pdf", ".ebk", ".book",
+             ".ttz", ".zip", ".lzh")
+
+
+def text_candidates(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """The members that may be the text, largest first.
+
+    These are the .txt files, leaving out folders and the ._ files that macOS
+    adds for resource forks. A zip without a .txt file may still hold the text
+    under another name: a single member that is plainly nothing else counts.
+    """
+    files = [i for i in zf.infolist()
+             if not i.is_dir() and "__MACOSX/" not in i.filename and not PurePosixPath(i.filename).name.startswith("._")]
+    texts = [i for i in files if i.filename.lower().rstrip().endswith(".txt")]
+    if not texts:
+        rest = [i for i in files if not i.filename.lower().endswith(_NOT_TEXT)]
+        texts = rest if len(rest) == 1 else []
+    return sorted(texts, key=lambda i: -i.file_size)  # equal sizes keep the order of the zip
+
+
+def _pick(zf: zipfile.ZipFile) -> tuple[zipfile.ZipInfo, tuple[str, ...]]:
+    found = text_candidates(zf)
+    if not found:
+        raise zipfile.BadZipFile("the zip holds no .txt member")
+    return found[0], tuple(i.filename for i in found[1:])
+
+
 def text_info(zf: zipfile.ZipFile) -> zipfile.ZipInfo:
-    """The member the build reads: the first one whose name ends in .txt."""
-    for info in zf.infolist():
-        if info.filename.lower().endswith(".txt") and not info.is_dir():
-            return info
-    raise zipfile.BadZipFile("the zip holds no .txt member")
+    """The member the build reads: the largest .txt file (see text_candidates)."""
+    return _pick(zf)[0]
 
 
-def read_member(fetch_range: FetchRange, size: int, tail_start: int, tail: bytes) -> tuple[str, bytes, int]:
-    """(name, bytes, further requests) of the text member of a remote zip of ``size`` bytes.
+def read_member(fetch_range: FetchRange, size: int, tail_start: int, tail: bytes) -> TextMember:
+    """The text member of a remote zip of ``size`` bytes.
 
     ``tail`` is the end of the file, starting at ``tail_start``. Only the text
     member's own bytes are fetched, in one request; zipfile checks its CRC-32.
@@ -110,18 +145,18 @@ def read_member(fetch_range: FetchRange, size: int, tail_start: int, tail: bytes
     reader = RangeReader(fetch_range, size)
     reader.add(tail_start, tail)
     with zipfile.ZipFile(reader) as zf:
-        info = text_info(zf)
+        info, others = _pick(zf)
         name_len = len(info.orig_filename.encode("utf-8"))
         reader.prefetch(info.header_offset, info.header_offset + 30 + name_len + SLACK + info.compress_size)
         data = zf.read(info)
-    return info.filename, data, reader.requests
+    return TextMember(info.filename, data, reader.requests, others)
 
 
-def member_from_bytes(raw: bytes) -> tuple[str, bytes]:
-    """(name, bytes) of the text member of a zip that is already in memory."""
+def member_from_bytes(raw: bytes) -> TextMember:
+    """The text member of a zip that is already in memory."""
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-        info = text_info(zf)
-        return info.filename, zf.read(info)
+        info, others = _pick(zf)
+        return TextMember(info.filename, zf.read(info), 0, others)
 
 
 def text_only_zip(name: str, data: bytes) -> bytes:

@@ -128,12 +128,14 @@ class Work:
     def files(self) -> list[tuple[str, FileRef]]:
         """The files on Aozora the work can be read from, best first.
 
-        The text zip comes first: the text is what volunteers typed and proofread, and
-        the XHTML is made from it by a program (t2hs.rb). The XHTML is read only when
-        there is no text zip, or when the text cannot be had or read.
+        The text file comes first: the text is what volunteers typed and proofread,
+        and the XHTML is made from it by a program (t2hs.rb). The XHTML is read only
+        when there is no text file, or when the text cannot be had or read. The text
+        file is a zip as a rule; the kind is called "textzip" whatever its form (see
+        aozoratext.read_text_file).
         """
         out = []
-        if self.text.on_aozora and self.text.url.lower().endswith(".zip"):
+        if self.text.on_aozora and not self.text.url.lower().endswith((".html", ".htm")):
             out.append(("textzip", self.text))
         if self.html.on_aozora:
             out.append(("xhtml", self.html))

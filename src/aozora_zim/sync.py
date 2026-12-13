@@ -369,18 +369,23 @@ class Syncer:
 
         try:
             if span is None or (span[0] == 0 and span[1] + 1 == span[2]):
-                name, text = ziprange.member_from_bytes(first.content)
+                member = ziprange.member_from_bytes(first.content)
                 size = span[2] if span else len(first.content)
             else:
                 try:
-                    name, text, _ = ziprange.read_member(fetch_range, span[2], span[0], first.content)
+                    member = ziprange.read_member(fetch_range, span[2], span[0], first.content)
                     size = span[2]
                 except ziprange.Changed as exc:
                     source = exc.response
-                    name, text = ziprange.member_from_bytes(source.content)
+                    member = ziprange.member_from_bytes(source.content)
                     size = len(source.content)
-        except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
+        # NotImplementedError: a compression method zipfile lacks; RuntimeError: an encrypted member
+        except (zipfile.BadZipFile, zlib.error, OSError, EOFError, NotImplementedError, RuntimeError) as exc:
             raise Unacceptable(f"{url}: no readable text in the zip ({exc})") from exc
+        name, text = member.name, member.data
+        if member.others:  # the site is made by hand: say which member was taken
+            self.event("warn", "several_texts_in_zip", work_id=fields.get("work_id"), url=url,
+                       detail={"read": name, "others": list(member.others)})
 
         sha = hashlib.sha256(text).hexdigest()
         changed = not (prev and prev["sha256"] == sha)
@@ -413,8 +418,8 @@ class Syncer:
             if raw is None:
                 continue
             try:
-                name, text = ziprange.member_from_bytes(raw)
-            except (zipfile.BadZipFile, zlib.error, EOFError):
+                name, text, *_ = ziprange.member_from_bytes(raw)
+            except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError):
                 continue
             slim = ziprange.text_only_zip(name, text)
             if slim != raw:
@@ -661,11 +666,11 @@ class Syncer:
         if t.kind in ("xhtml", "textzip"):
             assert t.ref is not None
             fields = {"work_id": t.work_id}
-            if t.kind == "textzip":
+            if t.kind == "textzip" and urlsplit(t.url).path.lower().endswith(".zip"):
                 status, body, changed, prev = self.get_textzip(t.url, need_body=t.need_body, **fields)
-            else:
-                status, body, changed, prev = self.get(t.url, t.kind, need_body=t.need_body, check=looks_like_work,
-                                                       **fields)
+            else:  # an XHTML file, or a text file in another form (see aozoratext.read_text_file)
+                status, body, changed, prev = self.get(t.url, t.kind, need_body=t.need_body,
+                                                       check=looks_like_work if t.kind == "xhtml" else None, **fields)
             had = bool(prev and prev["sha256"])
             if status == 200:
                 if had and changed:
@@ -746,7 +751,7 @@ class Syncer:
             return []
         try:
             if kind == "textzip":
-                text, _, _ = decode(aozoratext.read_text_zip(body))
+                text, _, _ = decode(aozoratext.read_text_file(body))
             else:
                 text, _, _ = decode(body)
         except Exception:  # a broken zip is reported by the build, not here
