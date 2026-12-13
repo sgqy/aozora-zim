@@ -142,7 +142,7 @@ The design notes are in Chinese, the maintainer's language.
 The code is under the [MIT License](LICENSE). Each ZIM holds a style sheet and a script from it, so its about page carries the licence text.
 
 - The gaiji table is made from the 外字注記辞書 of Aozora Bunko, which is free to use, change and share. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- `src/aozora_zim/t2hs.py` is a port of t2hs.rb as kept in [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html), under CC0 1.0, and most cases in `tests/test_t2hs.py` come from its tests. See THIRD_PARTY_NOTICES.md.
+- `src/aozora_zim/t2hs.py` is a port of t2hs.rb as added to [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) in its first commit, under CC0 1.0, and most cases in `tests/test_t2hs.py` come from its tests. See THIRD_PARTY_NOTICES.md.
 - The fonts in the ZIM, Noto Serif JP and Noto Sans JP, are under the SIL Open Font License 1.1. The ZIM carries the licence; see also THIRD_PARTY_NOTICES.md.
 - The Creative Commons licence texts in `src/aozora_zim/data/legalcode/` come from creativecommons.org, which dedicates its legal code to the public domain under CC0. Only the markup was changed. See THIRD_PARTY_NOTICES.md.
 - The works in the ZIM are out of copyright, or under CC BY, CC BY-SA or CC0 as their colophon states. The catalog data (book cards, lists of works) comes from Aozora Bunko under CC BY 4.0.

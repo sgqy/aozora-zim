@@ -11,7 +11,7 @@
 
 ## t2hs.rb and aozora2html
 
-`src/aozora_zim/t2hs.py` is a port to Python of t2hs.rb, the converter of the txt2xhtml tool of 青空文庫, as kept in [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) (`orig/t2hs.rb`). Its tables of accented letters and of decorations come from aozora2html, and most cases in `tests/test_t2hs.py` come from the tests of aozora2html.
+`src/aozora_zim/t2hs.py` is a port to Python of t2hs.rb 0.3.1, the converter of the txt2xhtml tool of 青空文庫, as [aozorahack/aozora2html](https://github.com/aozorahack/aozora2html) added it in its first commit (`t2hs.rb` in 251dafb, 2015-06-05). Its tables of accented letters and of decorations come from aozora2html, and most cases in `tests/test_t2hs.py` come from the tests of aozora2html.
 
 - Both are under CC0 1.0: "To the extent possible under law, 青空文庫 has waived all copyright and related or neighboring rights to txt2xhtml", and the same for aozora2html. See the README and LICENSE of aozora2html.
 - The port is not an official release of 青空文庫 or of aozorahack.
